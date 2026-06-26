@@ -13,7 +13,9 @@ This agent employs a hybrid architecture, combining a deterministic extraction w
 * **The Extraction Brain (LLM - Deterministic Loop):** The `google-genai` model is strictly confined to parsing unstructured HTML email bodies into a typed Pydantic schema (`Company`, `Card Name`, `Last 4`, `Due Date`, `Statement Balance`).
 
 * **The Analytics Brain (LLM - Agentic Tool Calling):** After the spreadsheet is updated, a secondary Agentic Loop is triggered. The LLM is provided with custom Python Tools (Skills). It autonomously calls:
+
   * `fetch_historical_data(years)`: To pull prior year and current year summaries via the Sheets API.
+
   * `log_insight_to_sheet(category, observation, severity)`: To write YoY/MoM spending spikes, debt creep warnings, and missing statement alerts directly into a dedicated **"Insights_Log"** tab. The tool contains deduplication logic to ensure anomalies are summarized and not repeatedly logged.
 
 * **The Hands (Python):** Deterministic Python logic handles state management, checking for duplicates via Gmail `Message-ID`s, managing Google Drive folders, and executing safe appends to Google Sheets.
@@ -24,7 +26,7 @@ To prevent the LLM from accidentally corrupting aggregation formulas, the agent 
 
 ## 🏆 Kaggle Capstone Criteria Met
 
-1. **MCP Server Integration:** The agent connects to Google's official remote Gmail MCP server (`gmailmcp.googleapis.com`) using the `streamable-HTTP` transport. The user's existing OAuth 2.0 bearer token is injected directly into the `Authorization` header — no separate login step. If the endpoint is unreachable (e.g. the API is not enabled in the GCP project), the agent automatically falls back to the Gmail REST API.
+1. **MCP Server Integration:** The agent connects to Google's official remote Gmail MCP server (`gmailmcp.googleapis.com`) using the `streamable-HTTP` transport. The user's existing OAuth 2.0 bearer token is injected directly into the `Authorization` header — no separate login step. If the endpoint is unreachable, the agent automatically falls back to the Gmail REST API.
 
 2. **Custom Agent Skills & Function Calling:** Directly addresses the rubric requirement for custom tools. The agent uses the `google-genai` Function Calling API to autonomously invoke `fetch_historical_data` and `log_insight_to_sheet` during its reasoning loop.
 
@@ -44,14 +46,52 @@ chmod +x setup_gcp.sh
 ./setup_gcp.sh
 ```
 
-*This script will prompt for your `PROJECT_ID`, enable the Gmail, Google Sheets, and Google Drive APIs, and provide the exact URL to configure your Desktop OAuth Consent Screen.*
+*This script will prompt for your `PROJECT_ID`, enable the Gmail (`gmail.googleapis.com`), Gmail MCP (`gmailmcp.googleapis.com`), Google Sheets, and Google Drive APIs, and provide the exact URL to configure your Desktop OAuth Consent Screen.*
 
-### 2. Authentication
+### 2. Authentication (OAuth Credentials)
 
-1. Download your `credentials.json` file from the Google Cloud Console.
-2. Place `credentials.json` in the root directory of this project.
+Because this app accesses private Gmail data, you must generate a Desktop OAuth Client ID to run it locally.
 
-### 3. Staging the Environment (Mock Data)
+1. Go to the [Google Cloud Credentials Page](https://console.cloud.google.com/apis/credentials).
+
+2. Click **+ CREATE CREDENTIALS** > **OAuth client ID**.
+
+3. Select **Desktop app** as the Application type, give it a name (e.g., "Finance Agent"), and click **Create**.
+
+4. Click the **Download JSON** button on the resulting pop-up.
+
+5. Rename the downloaded file to `credentials.json` and place it in the root directory of this project.
+
+### 3. Testing with Live Data (Gmail Setup)
+
+*(Note: If you prefer to evaluate the agent using pre-configured mock data instead of your real inbox, you can skip this step and proceed directly to **Step 4: Staging the Environment**).*
+
+To test the extraction pipeline using your actual Gmail inbox, follow these steps to stage a live email:
+
+**1. Create the Label:**
+Create a new label in your Gmail account named exactly **`Project-Statements`**.
+
+**2. Stage an Email:**
+The agent exclusively searches for emails that have the `Project-Statements` label AND are marked as **Unread**. You can apply this label to a real credit card statement, or simply send an email to yourself to test the LLM extraction.
+
+*Example Mock Email Body to send yourself:*
+
+> "Hello, your Chase Freedom card ending in 5555 has a statement balance of \$450.00. Your minimum payment is due on 2026-07-15."
+
+*(Note: Apply the `Project-Statements` label to this email in your inbox and ensure it remains marked as Unread before running the agent).*
+
+**3. Automate for the Future (Optional):**
+To make the agent fully autonomous for your personal finances, set up a Gmail filter to auto-label incoming statements:
+
+* Go to Gmail Settings > **Filters and Blocked Addresses** > **Create a new filter**.
+
+* In the "From" field, enter your bank's notification email (e.g., `alerts@chase.com`) OR in the "Has the words" field, enter `statement balance`.
+
+* Click **Create filter**.
+
+* Check the box for **Apply the label** and choose `Project-Statements`.
+
+### 4. Staging the Environment (Mock Data)
 
 To test the LLM's analytical capabilities without using real financial data, run the mock generator. This script autonomously builds a Google Drive folder and creates a live, multi-tab spreadsheet populated with 12 months of carefully engineered financial data (including month-over-month debt creep, spending spikes, and missing statements).
 
@@ -59,13 +99,13 @@ To test the LLM's analytical capabilities without using real financial data, run
 python generate_mock_sheet.py
 ```
 
-### 4. Installation & Execution
+### 5. Installation & Execution
 
-Create a virtual environment, install dependencies, and run the main agent. It will connect to the Google Sheets API, process the mock data, use its custom tools, and log anomalies into the Insights tab!
+Create a virtual environment, install dependencies, and run the main agent. It will connect to the Google Sheets API, process the mock data (or live data), use its custom tools, and log anomalies into the Insights tab!
 
 ```bash
 python -m venv venv
-source venv/bin/activate
+source venv/bin/activate  # On Windows use: venv\Scripts\activate
 pip install -r requirements.txt
 
 # Set your Gemini API key (required before running the agent)
@@ -75,7 +115,7 @@ export GEMINI_API_KEY='your_gemini_api_key_here'
 python finance_monitor.py
 ```
 
-### 5. Running the Air-Gapped Test Suite
+### 6. Running the Air-Gapped Test Suite
 
 This project includes a mock-driven evaluation suite to prove the extraction, tool calling, and assertion logic work without making live API calls.
 
