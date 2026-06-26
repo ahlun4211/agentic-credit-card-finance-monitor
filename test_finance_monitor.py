@@ -35,6 +35,7 @@ from finance_monitor import (
     append_row_to_sheet,
     sort_tab_by_due_date,
     log_insight_to_sheet_impl,
+    _get_existing_insights,
     fetch_historical_data_impl,
     extract_statement_with_gemini,
     setup_frozen_header,
@@ -506,14 +507,33 @@ class TestSortTabByDueDate:
 
 
 # ===========================================================================
-# 10. log_insight_to_sheet_impl
+# 10. log_insight_to_sheet_impl  (with deduplication)
 # ===========================================================================
 
 class TestLogInsightToSheetImpl:
+    """Tests for log_insight_to_sheet_impl, including deduplication behaviour."""
+
+    def _mock_sheets_no_existing(self) -> MagicMock:
+        """Sheets mock where the Insights_Log tab has no existing rows."""
+        sheets = MagicMock()
+        # Dedup read returns empty
+        sheets.spreadsheets().values().get().execute.return_value = {"values": []}
+        sheets.spreadsheets().values().append().execute.return_value = {}
+        return sheets
+
+    def _mock_sheets_with_existing(self, category: str, observation: str) -> MagicMock:
+        """Sheets mock where a matching (category, observation) row already exists."""
+        sheets = MagicMock()
+        sheets.spreadsheets().values().get().execute.return_value = {
+            "values": [[category, observation]]
+        }
+        sheets.spreadsheets().values().append().execute.return_value = {}
+        return sheets
+
+    # --- Happy path ---
 
     def test_returns_logged_status_on_success(self):
-        sheets = MagicMock()
-        sheets.spreadsheets().values().append().execute.return_value = {}
+        sheets = self._mock_sheets_no_existing()
         result = log_insight_to_sheet_impl(
             sheets, "ss-id", INSIGHTS_TAB,
             "SpendingSpike", "June balance 14x normal", "High"
@@ -522,8 +542,7 @@ class TestLogInsightToSheetImpl:
         assert "timestamp" in result
 
     def test_appended_row_has_correct_columns(self):
-        sheets = MagicMock()
-        sheets.spreadsheets().values().append().execute.return_value = {}
+        sheets = self._mock_sheets_no_existing()
         log_insight_to_sheet_impl(
             sheets, "ss-id", INSIGHTS_TAB,
             "DebtCreep", "Balance rose 6 months consecutively", "Medium"
@@ -531,23 +550,28 @@ class TestLogInsightToSheetImpl:
         call_kwargs = sheets.spreadsheets().values().append.call_args
         body = call_kwargs.kwargs["body"]
         row = body["values"][0]
-
         # row = [timestamp, category, observation, severity]
         assert row[1] == "DebtCreep"
         assert row[2] == "Balance rose 6 months consecutively"
         assert row[3] == "Medium"
 
     def test_timestamp_is_iso_format(self):
-        sheets = MagicMock()
-        sheets.spreadsheets().values().append().execute.return_value = {}
+        sheets = self._mock_sheets_no_existing()
         result = log_insight_to_sheet_impl(
-            sheets, "ss-id", INSIGHTS_TAB, "General", "Test", "Low"
+            sheets, "ss-id", INSIGHTS_TAB, "General", "Test observation", "Low"
         )
-        # Should not raise
-        datetime.fromisoformat(result["timestamp"])
+        datetime.fromisoformat(result["timestamp"])  # raises if malformed
+
+    def test_appends_to_insights_tab_range(self):
+        sheets = self._mock_sheets_no_existing()
+        log_insight_to_sheet_impl(
+            sheets, "ss-id", INSIGHTS_TAB, "General", "obs", "Low"
+        )
+        call_kwargs = sheets.spreadsheets().values().append.call_args
+        assert f"'{INSIGHTS_TAB}'!A2" in call_kwargs.kwargs["range"]
 
     def test_returns_error_status_on_http_error(self):
-        sheets = MagicMock()
+        sheets = self._mock_sheets_no_existing()
         sheets.spreadsheets().values().append().execute.side_effect = _http_error(403)
         result = log_insight_to_sheet_impl(
             sheets, "ss-id", INSIGHTS_TAB, "General", "Test", "Low"
@@ -555,14 +579,128 @@ class TestLogInsightToSheetImpl:
         assert result["status"] == "error"
         assert "detail" in result
 
-    def test_appends_to_insights_tab_range(self):
-        sheets = MagicMock()
-        sheets.spreadsheets().values().append().execute.return_value = {}
-        log_insight_to_sheet_impl(
-            sheets, "ss-id", INSIGHTS_TAB, "General", "obs", "Low"
+    # --- Deduplication ---
+
+    def test_duplicate_returns_duplicate_status(self):
+        """Exact match on (category, observation) must be skipped."""
+        sheets = self._mock_sheets_with_existing("SpendingSpike", "June balance 14x normal")
+        result = log_insight_to_sheet_impl(
+            sheets, "ss-id", INSIGHTS_TAB,
+            "SpendingSpike", "June balance 14x normal", "High"
         )
-        call_kwargs = sheets.spreadsheets().values().append.call_args
-        assert f"'{INSIGHTS_TAB}'!A2" in call_kwargs.kwargs["range"]
+        assert result["status"] == "duplicate"
+        assert result["category"] == "SpendingSpike"
+
+    def test_duplicate_does_not_call_append(self):
+        """When a duplicate is detected, the Sheets append API must not be called."""
+        sheets = self._mock_sheets_with_existing("DebtCreep", "Rising 6 months")
+        sheets.reset_mock()  # clear setup-phase call counts
+        log_insight_to_sheet_impl(
+            sheets, "ss-id", INSIGHTS_TAB, "DebtCreep", "Rising 6 months", "Medium"
+        )
+        # Only the dedup GET should have been called — no append
+        sheets.spreadsheets().values().append.assert_not_called()
+
+    def test_dedup_is_whitespace_insensitive(self):
+        """Leading/trailing whitespace in category or observation must be stripped."""
+        sheets = self._mock_sheets_with_existing("General", "Summary complete")
+        result = log_insight_to_sheet_impl(
+            sheets, "ss-id", INSIGHTS_TAB,
+            "  General  ", "  Summary complete  ", "Low"
+        )
+        assert result["status"] == "duplicate"
+
+    def test_different_category_is_not_a_duplicate(self):
+        """Same observation under a different category must be treated as new."""
+        sheets = self._mock_sheets_with_existing("DebtCreep", "Balance rising")
+        result = log_insight_to_sheet_impl(
+            sheets, "ss-id", INSIGHTS_TAB,
+            "SpendingSpike", "Balance rising", "High"  # different category
+        )
+        assert result["status"] == "logged"
+
+    def test_different_observation_is_not_a_duplicate(self):
+        """Same category with a different observation must be treated as new."""
+        sheets = self._mock_sheets_with_existing("General", "Run complete")
+        result = log_insight_to_sheet_impl(
+            sheets, "ss-id", INSIGHTS_TAB,
+            "General", "Different observation", "Low"
+        )
+        assert result["status"] == "logged"
+
+    def test_dedup_read_http_error_falls_through_to_append(self):
+        """
+        If the dedup read itself fails with an HTTP error, the function should
+        fall through and attempt the append rather than silently swallowing the
+        insight (fail-open: prefer a duplicate over a lost insight).
+        """
+        sheets = MagicMock()
+        sheets.spreadsheets().values().get().execute.side_effect = _http_error(500)
+        sheets.spreadsheets().values().append().execute.return_value = {}
+        result = log_insight_to_sheet_impl(
+            sheets, "ss-id", INSIGHTS_TAB, "General", "Test", "Low"
+        )
+        assert result["status"] == "logged"
+
+
+# ===========================================================================
+# 10b. _get_existing_insights
+# ===========================================================================
+
+class TestGetExistingInsights:
+    """Unit tests for the private dedup-read helper."""
+
+    def test_returns_set_of_category_observation_tuples(self):
+        sheets = MagicMock()
+        sheets.spreadsheets().values().get().execute.return_value = {
+            "values": [
+                ["SpendingSpike", "June balance 14x normal"],
+                ["DebtCreep",     "Balance rising 6 months"],
+            ]
+        }
+        result = _get_existing_insights(sheets, "ss-id", INSIGHTS_TAB)
+        assert ("SpendingSpike", "June balance 14x normal") in result
+        assert ("DebtCreep", "Balance rising 6 months") in result
+
+    def test_empty_tab_returns_empty_set(self):
+        sheets = MagicMock()
+        sheets.spreadsheets().values().get().execute.return_value = {"values": []}
+        assert _get_existing_insights(sheets, "ss-id", INSIGHTS_TAB) == set()
+
+    def test_missing_values_key_returns_empty_set(self):
+        sheets = MagicMock()
+        sheets.spreadsheets().values().get().execute.return_value = {}
+        assert _get_existing_insights(sheets, "ss-id", INSIGHTS_TAB) == set()
+
+    def test_strips_whitespace_from_values(self):
+        sheets = MagicMock()
+        sheets.spreadsheets().values().get().execute.return_value = {
+            "values": [["  General  ", "  Summary  "]]
+        }
+        result = _get_existing_insights(sheets, "ss-id", INSIGHTS_TAB)
+        assert ("General", "Summary") in result
+
+    def test_rows_with_only_one_column_are_skipped(self):
+        sheets = MagicMock()
+        sheets.spreadsheets().values().get().execute.return_value = {
+            "values": [["OnlyCategory"], ["SpendingSpike", "Valid observation"]]
+        }
+        result = _get_existing_insights(sheets, "ss-id", INSIGHTS_TAB)
+        assert len(result) == 1
+        assert ("SpendingSpike", "Valid observation") in result
+
+    def test_http_error_returns_empty_set(self):
+        sheets = MagicMock()
+        sheets.spreadsheets().values().get().execute.side_effect = _http_error(500)
+        assert _get_existing_insights(sheets, "ss-id", INSIGHTS_TAB) == set()
+
+    def test_reads_from_b2_c_range(self):
+        """Verify the correct sheet range is read (skips header, columns B and C)."""
+        sheets = MagicMock()
+        sheets.spreadsheets().values().get().execute.return_value = {"values": []}
+        _get_existing_insights(sheets, "ss-id", INSIGHTS_TAB)
+        call_kwargs = sheets.spreadsheets().values().get.call_args
+        assert call_kwargs.kwargs["range"] == f"'{INSIGHTS_TAB}'!B2:C"
 
 
 # ===========================================================================
