@@ -12,6 +12,7 @@ import os
 import re
 import time
 from datetime import datetime
+import importlib.util
 from pathlib import Path
 from typing import Any, Optional
 
@@ -56,6 +57,42 @@ MONTH_NAMES = [
 HEADER_ROW = [
     "Company", "Card Name", "Last 4 Digits", "Due Date", "Balance ($)", "Gmail Message-ID",
 ]
+
+# ---------------------------------------------------------------------------
+# Agent Skills Loader
+# Dynamically loads skill modules from .agents/skills/<skill-name>/scripts/skill.py
+# following the AgentSkills directory standard. Functions are re-exported at
+# module level so existing call sites and test imports remain unchanged.
+# ---------------------------------------------------------------------------
+SKILLS_BASE_DIR = Path(__file__).parent / ".agents" / "skills"
+
+
+def _load_skill_module(skill_name: str):
+    """Load and return the module at .agents/skills/<skill_name>/scripts/skill.py."""
+    skill_path = SKILLS_BASE_DIR / skill_name / "scripts" / "skill.py"
+    if not skill_path.exists():
+        raise FileNotFoundError(
+            f"[SKILLS] Skill script not found: {skill_path}\n"
+            f"         Ensure .agents/skills/{skill_name}/scripts/skill.py exists."
+        )
+    spec = importlib.util.spec_from_file_location(skill_name, skill_path)
+    module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    return module
+
+
+# Load skill modules once at import time
+_skill_historical = _load_skill_module("analyze-historical-trends")
+_skill_anomaly    = _load_skill_module("log-financial-anomaly")
+
+# Re-export skill callables as module-level names
+fetch_historical_data_impl  = _skill_historical.fetch_historical_data_impl
+log_insight_to_sheet_impl   = _skill_anomaly.log_insight_to_sheet_impl
+_get_existing_insights      = _skill_anomaly._get_existing_insights
+
+print(
+    "[SKILLS] Loaded: analyze-historical-trends, log-financial-anomaly"
+)
 
 INSIGHTS_HEADER = [
     "Timestamp", "Category", "Observation", "Severity",
@@ -747,139 +784,9 @@ def setup_insights_tab(
         print(f"[SHEETS] Insights tab setup failed: {exc}")
 
 
-def _get_existing_insights(
-    sheets_service,
-    spreadsheet_id: str,
-    tab_name: str,
-) -> set[tuple[str, str]]:
-    """Return a set of (category, observation) pairs already in the Insights_Log tab."""
-    try:
-        result = (
-            sheets_service.spreadsheets()
-            .values()
-            .get(
-                spreadsheetId=spreadsheet_id,
-                # Columns B (category) and C (observation), skipping header row 1
-                range=f"'{tab_name}'!B2:C",
-            )
-            .execute()
-        )
-        return {
-            (row[0].strip(), row[1].strip())
-            for row in result.get("values", [])
-            if len(row) >= 2 and row[0] and row[1]
-        }
-    except HttpError as exc:
-        print(f"[INSIGHTS] Could not read existing insights for dedup check: {exc}")
-        return set()
-
-
-def log_insight_to_sheet_impl(
-    sheets_service,
-    spreadsheet_id: str,
-    tab_name: str,
-    category: str,
-    observation: str,
-    severity: str,
-) -> dict:
-    """
-    Append a single insight row to the Insights_Log tab.
-
-    Deduplication: if an identical (category, observation) pair already exists
-    in the tab the row is silently skipped and {"status": "duplicate"} is returned.
-    This prevents Gemini's multi-turn analytics loop from logging the same anomaly
-    repeatedly across separate runs.
-    """
-    # --- Deduplication check ---
-    existing = _get_existing_insights(sheets_service, spreadsheet_id, tab_name)
-    if (category.strip(), observation.strip()) in existing:
-        print(f"[INSIGHTS] Duplicate skipped — [{category}]: {observation[:60]}")
-        return {"status": "duplicate", "category": category, "observation": observation}
-
-    # --- Append new insight ---
-    timestamp = datetime.now().isoformat(timespec="seconds")
-    row = [timestamp, category, observation, severity]
-    try:
-        sheets_service.spreadsheets().values().append(
-            spreadsheetId=spreadsheet_id,
-            range=f"'{tab_name}'!A2",
-            valueInputOption="USER_ENTERED",
-            insertDataOption="INSERT_ROWS",
-            body={"values": [row]},
-        ).execute()
-        print(f"[INSIGHTS] Logged [{severity}] {category}: {observation[:60]}")
-        return {"status": "logged", "timestamp": timestamp}
-    except HttpError as exc:
-        return {"status": "error", "detail": str(exc)}
-
-
-def fetch_historical_data_impl(
-    sheets_service,
-    drive_service,
-    folder_id: str,
-    years: list[int],
-) -> dict:
-    """
-    Fetch aggregated monthly balance data for each requested year.
-    Returns a dict keyed by year → month → list of balances.
-    """
-    result: dict[int, dict[str, list[float]]] = {}
-
-    for year in years:
-        sheet_title = f"Monthly_Finances_{year}"
-        query = (
-            f"name='{sheet_title}' "
-            f"and mimeType='application/vnd.google-apps.spreadsheet' "
-            f"and '{folder_id}' in parents "
-            f"and trashed=false"
-        )
-        try:
-            files = (
-                drive_service.files()
-                .list(q=query, spaces="drive", fields="files(id, name)", pageSize=1)
-                .execute()
-                .get("files", [])
-            )
-        except HttpError as exc:
-            print(f"[HISTORY] Drive search for year {year} failed: {exc}")
-            result[year] = {}
-            continue
-
-        if not files:
-            print(f"[HISTORY] No spreadsheet found for year {year}.")
-            result[year] = {}
-            continue
-
-        ss_id = files[0]["id"]
-        year_data: dict[str, list[float]] = {}
-
-        for month in MONTH_NAMES:
-            try:
-                values_result = (
-                    sheets_service.spreadsheets()
-                    .values()
-                    .get(
-                        spreadsheetId=ss_id,
-                        range=f"'{month}'!E3:E",
-                    )
-                    .execute()
-                )
-                balances = []
-                for row in values_result.get("values", []):
-                    if row:
-                        try:
-                            balances.append(float(str(row[0]).replace(",", "").replace("$", "")))
-                        except (ValueError, TypeError):
-                            pass
-                if balances:
-                    year_data[month] = balances
-            except HttpError:
-                pass  # Tab may not exist for that month
-
-        result[year] = year_data
-        print(f"[HISTORY] Fetched data for year {year}: {len(year_data)} months.")
-
-    return result
+# fetch_historical_data_impl, log_insight_to_sheet_impl, and
+# _get_existing_insights are loaded from .agents/skills/ — see the
+# Agent Skills Loader section above.
 
 
 # ---------------------------------------------------------------------------

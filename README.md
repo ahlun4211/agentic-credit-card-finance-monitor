@@ -2,9 +2,11 @@
 
 ## Project Overview
 
-The Agentic Credit Card Finance Agent is a secure, locally-executed Model Context Protocol (MCP) pipeline designed to act as a deterministic financial concierge. It autonomously reads monthly credit card statements from a user's Gmail inbox, extracts granular financial data using an LLM, chronologically catalogs the balances into a dynamically managed Google Spreadsheet, and features an **autonomous Analytical Engine driven by LLM Tool Calling** to detect historical financial anomalies.
+The Agentic Credit Card Finance Agent is a secure, locally-executed Model Context Protocol (MCP) pipeline designed to act as a deterministic financial concierge. It autonomously reads monthly credit card statements from a user's Gmail inbox, extracts granular financial data using an LLM, and chronologically catalogs the balances into a dynamically managed Google Spreadsheet. 
 
-Built for the Google GenAI Kaggle Capstone, this project prioritizes **Data Governance, Idempotency, and Strict Token Efficiency** by decoupling the LLM's reasoning capabilities from the deterministic database execution loop, while strictly utilizing Function Calling for data analysis.
+Crucially, it features an **autonomous Analytical Engine driven by the open Agent Skills standard (agentskills.io)** to detect historical financial anomalies without suffering from context rot.
+
+Built for the Google GenAI Kaggle Capstone, this project prioritizes **Data Governance, Idempotency, and Strict Token Efficiency** by decoupling the LLM's reasoning capabilities from the deterministic database execution loop.
 
 ## Architecture & Design Pattern
 
@@ -12,13 +14,11 @@ This agent employs a hybrid architecture, combining a deterministic extraction w
 
 * **The Extraction Brain (LLM - Deterministic Loop):** The `google-genai` model is strictly confined to parsing unstructured HTML email bodies into a typed Pydantic schema (`Company`, `Card Name`, `Last 4`, `Due Date`, `Statement Balance`).
 
-* **The Analytics Brain (LLM - Agentic Tool Calling):** After the spreadsheet is updated, a secondary Agentic Loop is triggered. The LLM is provided with custom Python Tools (Skills). It autonomously calls:
+* **The Analytics Brain (Agent Skills & Progressive Disclosure):** To avoid the "Context Rot" trap — a known failure mode in long agentic loops where irrelevant history degrades output quality — this project utilises isolated Agent Skills rather than massive system prompts. The agent loads skill metadata into its routing layer and only executes the full `SKILL.md` and associated Python scripts when triggered:
+  * `analyze-historical-trends`: A skill folder containing the prompt instructions and Python scripts to pull prior year and current year summaries via the Sheets API.
+  * `log-financial-anomaly`: A skill folder containing the exact taxonomy for logging YoY/MoM spending spikes, debt creep warnings, and missing statement alerts directly into a dedicated **"Insights_Log"** tab. Includes a built-in deduplication check (`_get_existing_insights`) that reads existing `(category, observation)` pairs before every write, preventing the same anomaly from being logged repeatedly across runs.
 
-  * `fetch_historical_data(years)`: To pull prior year and current year summaries via the Sheets API.
-
-  * `log_insight_to_sheet(category, observation, severity)`: To write YoY/MoM spending spikes, debt creep warnings, and missing statement alerts directly into a dedicated **"Insights_Log"** tab. The tool contains deduplication logic to ensure anomalies are summarized and not repeatedly logged.
-
-* **The Hands (Python):** Deterministic Python logic handles state management, checking for duplicates via Gmail `Message-ID`s, managing Google Drive folders, and executing safe appends to Google Sheets.
+* **The Hands (Python & MCP):** Deterministic Python logic handles state management, checking for duplicates via Gmail `Message-ID`s, managing Google Drive folders, and executing safe appends to Google Sheets.
 
 ### The "Frozen Top" Spreadsheet Architecture
 
@@ -28,7 +28,7 @@ To prevent the LLM from accidentally corrupting aggregation formulas, the agent 
 
 1. **MCP Server Integration:** The agent connects to Google's official remote Gmail MCP server (`gmailmcp.googleapis.com`) using the `streamable-HTTP` transport. The user's existing OAuth 2.0 bearer token is injected directly into the `Authorization` header — no separate login step. If the endpoint is unreachable, the agent automatically falls back to the Gmail REST API.
 
-2. **Custom Agent Skills & Function Calling:** Directly addresses the rubric requirement for custom tools. The agent uses the `google-genai` Function Calling API to autonomously invoke `fetch_historical_data` and `log_insight_to_sheet` during its reasoning loop.
+2. **Custom Agent Skills (.agents/skills/):** Directly addresses the rubric requirement for custom tools by implementing the Agent Skills format. The repository contains a `.agents/skills/` directory with discrete `SKILL.md` files that package our custom Python execution scripts (`fetch_historical_data_impl` and `log_insight_to_sheet_impl`), providing the LLM with procedural memory while strictly managing the active token budget.
 
 3. **Security Features:** * **Local Execution:** Data moves directly from Google to the local machine, and back to Google Drive. No third-party databases are used.
    * **Least Privilege:** Uses strict, limited OAuth scopes (`https://www.googleapis.com/auth/gmail.readonly`, `https://www.googleapis.com/auth/spreadsheets`, and `https://www.googleapis.com/auth/drive.file`).
@@ -53,13 +53,9 @@ chmod +x setup_gcp.sh
 Because this app accesses private Gmail data, you must generate a Desktop OAuth Client ID to run it locally.
 
 1. Go to the [Google Cloud Credentials Page](https://console.cloud.google.com/apis/credentials).
-
 2. Click **+ CREATE CREDENTIALS** > **OAuth client ID**.
-
 3. Select **Desktop app** as the Application type, give it a name (e.g., "Finance Agent"), and click **Create**.
-
 4. Click the **Download JSON** button on the resulting pop-up.
-
 5. Rename the downloaded file to `credentials.json` and place it in the root directory of this project.
 
 ### 3. Testing with Live Data (Gmail Setup)
@@ -75,20 +71,15 @@ Create a new label in your Gmail account named exactly **`Project-Statements`**.
 The agent exclusively searches for emails that have the `Project-Statements` label AND are marked as **Unread**. You can apply this label to a real credit card statement, or simply send an email to yourself to test the LLM extraction.
 
 *Example Mock Email Body to send yourself:*
-
-> "Hello, your Chase Freedom card ending in 5555 has a statement balance of \$450.00. Your minimum payment is due on 2026-07-15."
+> "Hello, your Chase Freedom card ending in 5555 has a statement balance of $450.00. Your minimum payment is due on 2026-07-15."
 
 *(Note: Apply the `Project-Statements` label to this email in your inbox and ensure it remains marked as Unread before running the agent).*
 
 **3. Automate for the Future (Optional):**
 To make the agent fully autonomous for your personal finances, set up a Gmail filter to auto-label incoming statements:
-
 * Go to Gmail Settings > **Filters and Blocked Addresses** > **Create a new filter**.
-
 * In the "From" field, enter your bank's notification email (e.g., `alerts@chase.com`) OR in the "Has the words" field, enter `statement balance`.
-
 * Click **Create filter**.
-
 * Check the box for **Apply the label** and choose `Project-Statements`.
 
 ### 4. Staging the Environment (Mock Data)
@@ -101,7 +92,7 @@ python generate_mock_sheet.py
 
 ### 5. Installation & Execution
 
-Create a virtual environment, install dependencies, and run the main agent. It will connect to the Google Sheets API, process the mock data (or live data), use its custom tools, and log anomalies into the Insights tab!
+Create a virtual environment, install dependencies, and run the main agent. It will connect to the Google Sheets API, process the mock data (or live data), invoke the `SKILL.md` workflows, and log anomalies into the Insights tab!
 
 ```bash
 python -m venv venv
