@@ -68,6 +68,9 @@ python -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 
+# Set your Gemini API key (required before running the agent)
+export GEMINI_API_KEY='your_gemini_api_key_here'
+
 # Run the agent (A browser window will open on the first run for OAuth consent)
 python finance_monitor.py
 ```
