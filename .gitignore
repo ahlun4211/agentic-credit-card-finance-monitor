@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# Pytest / test artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Secrets & credentials — NEVER commit these
+credentials.json
+token.json
+*.json.bak
+
+# Environment variables
+.env
+.env.*
+
+# macOS
+.DS_Store
