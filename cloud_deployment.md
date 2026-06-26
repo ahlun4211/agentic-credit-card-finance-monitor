@@ -100,7 +100,7 @@ gcloud services enable cloudscheduler.googleapis.com
 gcloud scheduler jobs create http daily-finance-scan \
     --location us-central1 \
     --schedule "0 8 * * *" \
-    --uri "[https://us-central1-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/YOUR_PROJECT_ID/jobs/finance-monitor-job:run](https://us-central1-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/YOUR_PROJECT_ID/jobs/finance-monitor-job:run)" \
+    --uri "https://us-central1-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/YOUR_PROJECT_ID/jobs/finance-monitor-job:run" \
     --http-method POST \
     --oauth-service-account-email YOUR_DEFAULT_COMPUTE_SERVICE_ACCOUNT@developer.gserviceaccount.com
 ```
