@@ -92,19 +92,26 @@ python generate_mock_sheet.py
 
 ### 5. Installation & Execution
 
-Create a virtual environment, install dependencies, and run the main agent. It will connect to the Google Sheets API, process the mock data (or live data), invoke the `SKILL.md` workflows, and log anomalies into the Insights tab!
+Create a virtual environment, install dependencies, and run the agent. It will connect to the Google Sheets API, process the mock data (or live data), invoke the Agent Skills workflows, and log anomalies into the Insights tab!
 
 ```bash
 python -m venv venv
 source venv/bin/activate  # On Windows use: venv\Scripts\activate
-pip install -r requirements.txt
+
+# Install the project and ADK dependencies
+agents-cli install
 
 # Set your Gemini API key (required before running the agent)
 export GEMINI_API_KEY='your_gemini_api_key_here'
 
-# Run the agent (A browser window will open on the first run for OAuth consent)
-python finance_monitor.py
+# Start the interactive playground (opens a browser window for OAuth consent on first run)
+agents-cli playground
 ```
+
+#### Example conversation prompts:
+* *"Read my unread statement emails"* (fetches Gmail statements via MCP, parses details with Gemini, appends to month tabs, and sorts by due date)
+* *"Analyze my credit card spending for 2025 and 2026"* (fetches historical sheet data and logs anomalies/insights to Insights_Log)
+* *"Show my current spreadsheet status"* (provides the current month's row count and balance totals)
 
 ### 6. Running the Air-Gapped Test Suite
 

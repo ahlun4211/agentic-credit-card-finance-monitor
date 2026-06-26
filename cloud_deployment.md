@@ -17,25 +17,27 @@ Because the agent uses the Model Context Protocol (MCP) which relies on `npx` to
 Create a `Dockerfile` in your project root:
 
 ```dockerfile
-# Use an official Python runtime as a parent image
-FROM python:3.11-slim
+# Copyright 2026 Google LLC
+FROM python:3.12-slim
 
-# Install Node.js and npm (Required for the MCP server sub-process)
-RUN apt-get update && apt-get install -y nodejs npm && \
-    rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir uv==0.8.13
 
-# Set the working directory
-WORKDIR /app
+WORKDIR /code
 
-# Copy requirements and install Python dependencies
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY ./pyproject.toml ./README.md ./uv.lock* ./
+COPY ./app ./app
 
-# Copy the rest of the application code
-COPY . .
+RUN uv sync --frozen
 
-# Run the agent
-CMD ["python", "finance_monitor.py"]
+ARG COMMIT_SHA=""
+ENV COMMIT_SHA=${COMMIT_SHA}
+
+ARG AGENT_VERSION=0.0.0
+ENV AGENT_VERSION=${AGENT_VERSION}
+
+EXPOSE 8080
+
+CMD ["uv", "run", "uvicorn", "app.fast_api_app:app", "--host", "0.0.0.0", "--port", "8080"]
 ```
 
 ## Step 2: Store Secrets in Secret Manager

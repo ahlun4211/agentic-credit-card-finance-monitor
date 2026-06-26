@@ -23,8 +23,8 @@ from httplib2 import Response
 # ---------------------------------------------------------------------------
 # Module under test
 # ---------------------------------------------------------------------------
-import finance_monitor as fm
-from finance_monitor import (
+import app.tools as fm
+from app.tools import (
     StatementRecord,
     decode_email_body,
     get_or_create_folder,

@@ -31,3 +31,7 @@ token.json
 
 # macOS
 .DS_Store
+
+# CLI runner artifacts
+.google-agents-cli/
+
