@@ -16,8 +16,10 @@ from datetime import datetime
 from typing import Any
 from unittest.mock import MagicMock, patch, call
 
+from google.genai import types as genai_types
 import pytest
 from googleapiclient.errors import HttpError
+
 from httplib2 import Response
 
 # ---------------------------------------------------------------------------
@@ -47,7 +49,11 @@ from app.tools import (
     SHEET_NAME,
     INSIGHTS_TAB,
     CURRENT_YEAR,
+    mark_emails_read,
+    process_new_statements,
+    analyze_financial_data,
 )
+
 
 
 # ===========================================================================
@@ -974,6 +980,30 @@ class TestSetupInsightsTab:
             body={"values": [INSIGHTS_HEADER]},
         )
 
+    def test_applies_frozen_rows_and_cols(self):
+        sheets = MagicMock()
+        sheets.spreadsheets().values().get().execute.return_value = {}
+        sheets.spreadsheets().values().update().execute.return_value = {}
+        sheets.spreadsheets().batchUpdate().execute.return_value = {}
+
+        setup_insights_tab(sheets, "ss-id", 42, INSIGHTS_TAB)
+
+        calls = sheets.spreadsheets().batchUpdate.call_args_list
+        found = False
+        for call_item in calls:
+            if "body" in call_item.kwargs:
+                body = call_item.kwargs["body"]
+                for req in body.get("requests", []):
+                    if "updateSheetProperties" in req:
+                        props = req["updateSheetProperties"]["properties"]
+                        if "gridProperties" in props:
+                            gp = props["gridProperties"]
+                            assert gp["frozenRowCount"] == 1
+                            assert gp["frozenColumnCount"] == 3
+                            found = True
+        assert found, "setup_insights_tab did not freeze 1 row and 3 columns on sheet 42"
+
+
 
 # ===========================================================================
 # 15. Constants & configuration
@@ -1076,3 +1106,241 @@ class TestMonthRouting:
         due_dt = datetime.strptime(due_date, "%Y-%m-%d")
         tab = MONTH_NAMES[due_dt.month - 1]
         assert tab == expected_tab
+
+
+# ===========================================================================
+# 18. mark_emails_read
+# ===========================================================================
+
+class TestMarkEmailsRead:
+
+    @patch("app.tools.get_gmail_service")
+    def test_mark_emails_read_success(self, mock_get_gmail):
+        gmail_service = MagicMock()
+        mock_get_gmail.return_value = gmail_service
+        gmail_service.users().messages().batchModify.return_value.execute.return_value = {}
+
+        message_ids = ["msg-1", "msg-2"]
+        res = mark_emails_read(message_ids)
+
+        assert res["status"] == "success"
+        assert "Successfully marked 2" in res["message"]
+        gmail_service.users().messages().batchModify.assert_called_once_with(
+            userId="me",
+            body={
+                "ids": message_ids,
+                "removeLabelIds": ["UNREAD"]
+            }
+        )
+
+    @patch("app.tools.get_gmail_service")
+    def test_mark_emails_read_error(self, mock_get_gmail):
+        mock_get_gmail.side_effect = Exception("Gmail offline")
+        res = mark_emails_read(["msg-1"])
+        assert res["status"] == "error"
+        assert "Gmail offline" in res["message"]
+
+
+# ===========================================================================
+# 19. process_new_statements (asynchronous)
+# ===========================================================================
+
+class TestProcessNewStatements:
+
+    @pytest.mark.asyncio
+    @patch("app.tools.get_credentials")
+    @patch("app.tools.get_gmail_service")
+    @patch("app.tools.get_drive_service")
+    @patch("app.tools.get_sheets_service")
+    @patch("app.tools.get_gemini_client")
+    @patch("app.tools.get_or_create_folder")
+    @patch("app.tools.get_or_create_spreadsheet")
+    @patch("app.tools._format_all_existing_tabs")
+    @patch("app.tools.get_sheet_metadata")
+    @patch("app.tools.fetch_emails_via_mcp")
+    async def test_process_new_statements_no_emails(
+        self,
+        mock_fetch_mcp,
+        mock_get_meta,
+        mock_format_tabs,
+        mock_get_ss,
+        mock_get_folder,
+        mock_gemini,
+        mock_sheets,
+        mock_drive,
+        mock_gmail,
+        mock_creds,
+    ):
+        mock_fetch_mcp.return_value = []
+        mock_get_meta.return_value = {}
+
+        res = await process_new_statements()
+
+        assert res["status"] == "success"
+        assert res["processed_count"] == 0
+        assert "No unread Project-Statements emails" in res["message"]
+
+    @pytest.mark.asyncio
+    @patch("app.tools.get_credentials")
+    @patch("app.tools.get_gmail_service")
+    @patch("app.tools.get_drive_service")
+    @patch("app.tools.get_sheets_service")
+    @patch("app.tools.get_gemini_client")
+    @patch("app.tools.get_or_create_folder")
+    @patch("app.tools.get_or_create_spreadsheet")
+    @patch("app.tools._format_all_existing_tabs")
+    @patch("app.tools.get_sheet_metadata")
+    @patch("app.tools.fetch_emails_via_mcp")
+    @patch("app.tools.extract_statement_with_gemini")
+    @patch("app.tools.ensure_sheet_tab")
+    @patch("app.tools.setup_frozen_header")
+    @patch("app.tools.get_existing_message_ids")
+    @patch("app.tools.append_row_to_sheet")
+    @patch("app.tools.sort_tab_by_due_date")
+    @patch("app.tools.mark_emails_read")
+    async def test_process_new_statements_success(
+        self,
+        mock_mark_read,
+        mock_sort,
+        mock_append,
+        mock_seen_ids,
+        mock_frozen,
+        mock_ensure_tab,
+        mock_extract_gemini,
+        mock_fetch_mcp,
+        mock_get_meta,
+        mock_format_tabs,
+        mock_get_ss,
+        mock_get_folder,
+        mock_gemini,
+        mock_sheets,
+        mock_drive,
+        mock_gmail,
+        mock_creds,
+    ):
+        mock_fetch_mcp.return_value = [
+            {
+                "message_id": "<msg-1@gmail.com>",
+                "internal_id": "msg123",
+                "subject": "Project-Statements Chase Sapphire Reserve",
+                "body": "Your Chase Sapphire Reserve statement for 07/15/2026 is $1,234.56",
+            }
+        ]
+        mock_get_meta.return_value = {}
+        mock_extract_gemini.return_value = _make_record(due_date="2026-07-15", balance=1234.56)
+        mock_ensure_tab.return_value = 101
+        mock_seen_ids.return_value = set()
+        mock_mark_read.return_value = {"status": "success", "message": "Marked 1 email read"}
+
+        res = await process_new_statements()
+
+        assert res["status"] == "success"
+        assert res["processed_count"] == 1
+        assert res["inserted_count"] == 1
+        assert "Processed 1 email" in res["message"]
+
+        mock_ensure_tab.assert_called_once_with(mock_sheets.return_value, mock_get_ss.return_value, "July", {})
+        mock_frozen.assert_called_once_with(mock_sheets.return_value, mock_get_ss.return_value, 101, "July", HEADER_ROW)
+        mock_append.assert_called_once()
+        mock_sort.assert_called_once_with(mock_sheets.return_value, mock_get_ss.return_value, 101, "July")
+        mock_mark_read.assert_called_once_with(["msg123"])
+
+
+# ===========================================================================
+# 20. analyze_financial_data
+# ===========================================================================
+
+class TestAnalyzeFinancialData:
+
+    @patch("app.tools.get_sheets_service")
+    @patch("app.tools.get_drive_service")
+    @patch("app.tools.get_gemini_client")
+    @patch("app.tools.get_or_create_folder")
+    @patch("app.tools.get_or_create_spreadsheet")
+    @patch("app.tools._format_all_existing_tabs")
+    @patch("app.tools.get_sheet_metadata")
+    @patch("app.tools.ensure_sheet_tab")
+    @patch("app.tools.setup_insights_tab")
+    def test_analyze_financial_data_success(
+        self,
+        mock_setup_insights,
+        mock_ensure_tab,
+        mock_get_meta,
+        mock_format_tabs,
+        mock_get_ss,
+        mock_get_folder,
+        mock_gemini,
+        mock_drive,
+        mock_sheets,
+    ):
+        client = MagicMock()
+        mock_gemini.return_value = client
+
+        response_1 = MagicMock()
+        response_1.candidates = [
+            MagicMock(
+                content=genai_types.Content(
+                    role="model",
+                    parts=[
+                        genai_types.Part(
+                            function_call=genai_types.FunctionCall(
+                                name="fetch_historical_data",
+                                args={"years": [2025, 2026]}
+                            )
+                        )
+                    ]
+                )
+            )
+        ]
+
+        response_2 = MagicMock()
+        response_2.candidates = [
+            MagicMock(
+                content=genai_types.Content(
+                    role="model",
+                    parts=[
+                        genai_types.Part(
+                            function_call=genai_types.FunctionCall(
+                                name="log_insight_to_sheet",
+                                args={
+                                    "category": "SpendingSpike",
+                                    "observation": "Spike in July 2026",
+                                    "severity": "Medium",
+                                    "time_period_compared": "July 2025 vs July 2026",
+                                }
+                            )
+                        )
+                    ]
+                )
+            )
+        ]
+
+        response_3 = MagicMock()
+        response_3.candidates = [
+            MagicMock(
+                content=genai_types.Content(
+                    role="model",
+                    parts=[]
+                )
+            )
+        ]
+
+        client.models.generate_content.side_effect = [response_1, response_2, response_3]
+
+        with patch("app.tools.fetch_historical_data_impl") as mock_fetch_impl, \
+             patch("app.tools.log_insight_to_sheet_impl") as mock_log_impl:
+
+            mock_fetch_impl.return_value = {"2026": {"July": [100.0]}}
+            mock_log_impl.return_value = {"status": "logged"}
+
+            res = analyze_financial_data(2025, 1, 2026, 12)
+
+            assert res["status"] == "success"
+            assert "Analysis complete for January 2025 → December 2026" in res["message"]
+            assert len(res["logged_insights"]) == 1
+            assert res["logged_insights"][0]["category"] == "SpendingSpike"
+
+            assert client.models.generate_content.call_count == 3
+            mock_setup_insights.assert_called_once()
+
+
