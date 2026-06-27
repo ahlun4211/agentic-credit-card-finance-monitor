@@ -462,7 +462,10 @@ class TestAppendRowToSheet:
         assert row[2] == "4242"
         assert row[3] == "2026-07-15"
         assert row[4] == pytest.approx(1234.56)
-        assert row[5] == "<msg-abc@test>"
+        # Column F: running total formula (first data row seeds from E)
+        assert row[5].startswith("=")
+        # Column G: Gmail Message-ID
+        assert row[6] == "<msg-abc@test>"
 
     def test_appends_to_row_3(self):
         sheets = MagicMock()
@@ -888,7 +891,7 @@ class TestSetupFrozenHeader:
             spreadsheetId="ss-id",
             range="'January'!A1",
             valueInputOption="USER_ENTERED",
-            body={"values": [HEADER_ROW, ["", "", "", "", "", "=SUM(E:E)"]]},
+            body={"values": [HEADER_ROW, ["", "", "", "", "", "=IF(E3<>\"\",E3,\"\")", ""]]},
         )
 
     def test_sum_formula_placed_in_f2(self):
@@ -902,7 +905,7 @@ class TestSetupFrozenHeader:
         call_kwargs = sheets.spreadsheets().values().update.call_args
         body = call_kwargs.kwargs["body"]
         row2 = body["values"][1]
-        assert "=SUM(E:E)" in row2
+        assert "=IF(E3<>\"\",E3,\"\")" in row2
 
     def test_frozen_row_count_set_to_2(self):
         sheets = MagicMock()
@@ -973,7 +976,7 @@ class TestConstants:
         assert MONTH_NAMES[11] == "December"
 
     def test_header_row_has_6_columns(self):
-        assert len(HEADER_ROW) == 6
+        assert len(HEADER_ROW) == 7
 
     def test_header_row_contains_message_id(self):
         assert any("Message-ID" in h or "Message ID" in h for h in HEADER_ROW)

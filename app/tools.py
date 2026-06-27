@@ -51,7 +51,7 @@ MONTH_NAMES = [
 ]
 
 HEADER_ROW = [
-    "Company", "Card Name", "Last 4 Digits", "Due Date", "Balance ($)", "Gmail Message-ID",
+    "Company", "Card Name", "Last 4 Digits", "Due Date", "Balance ($)", "Running Total ($)", "Gmail Message-ID",
 ]
 
 INSIGHTS_HEADER = [
@@ -301,12 +301,12 @@ def _fetch_emails_direct(gmail_service) -> list[dict]:
         messages = response.get("messages", [])
 
         for stub in messages:
-            msg_id = stub["id"]
+            internal_id = stub["id"]  # Gmail internal ID — needed for batchModify
             try:
                 full_msg = (
                     gmail_service.users()
                     .messages()
-                    .get(userId="me", id=msg_id, format="full")
+                    .get(userId="me", id=internal_id, format="full")
                     .execute()
                 )
                 headers = {
@@ -315,12 +315,17 @@ def _fetch_emails_direct(gmail_service) -> list[dict]:
                 }
                 body = decode_email_body(full_msg.get("payload", {}))
                 emails.append({
-                    "message_id": headers.get("message-id", msg_id),
+                    # message_id stored in the sheet: use RFC Message-ID header for
+                    # deduplication (stable across re-fetches); fall back to internal ID.
+                    "message_id": headers.get("message-id", internal_id),
+                    # internal_id is the Gmail thread/message ID required by the
+                    # batchModify API to mark the message as read.
+                    "internal_id": internal_id,
                     "subject": headers.get("subject", ""),
                     "body": body,
                 })
             except HttpError as inner_exc:
-                print(f"[GMAIL] Could not fetch message {msg_id}: {inner_exc}")
+                print(f"[GMAIL] Could not fetch message {internal_id}: {inner_exc}")
 
     except HttpError as exc:
         print(f"[GMAIL] List messages failed: {exc}")
@@ -555,7 +560,10 @@ def setup_frozen_header(
             spreadsheetId=spreadsheet_id,
             range=f"'{tab_name}'!A1",
             valueInputOption="USER_ENTERED",
-            body={"values": [headers, ["", "", "", "", "", "=SUM(E:E)"]]},
+            # Row 1: column headers. Row 2 (frozen summary): F2 seeds the running
+            # total with the first data row's balance; G2 is left blank since it
+            # holds a Message-ID only for real data rows (row 3+).
+            body={"values": [headers, ["", "", "", "", "", "=IF(E3<>\"\",E3,\"\")", ""]]},
         ).execute()
     except HttpError as exc:
         print(f"[SHEETS] Header write failed for '{tab_name}': {exc}")
@@ -627,14 +635,14 @@ def get_existing_message_ids(
     spreadsheet_id: str,
     tab_name: str,
 ) -> set[str]:
-    """Fetch all Gmail Message-IDs already stored in column F (index 5)."""
+    """Fetch all Gmail Message-IDs already stored in column G (index 6)."""
     try:
         result = (
             sheets_service.spreadsheets()
             .values()
             .get(
                 spreadsheetId=spreadsheet_id,
-                range=f"'{tab_name}'!F3:F",
+                range=f"'{tab_name}'!G3:G",
             )
             .execute()
         )
@@ -655,16 +663,46 @@ def append_row_to_sheet(
     record: StatementRecord,
     message_id: str,
 ) -> None:
-    """Append a single statement row starting from Row 3."""
-    row = [
-        record.company,
-        record.card_name,
-        record.last_four,
-        record.due_date,
-        record.balance,
-        message_id,
-    ]
+    """Append a single statement row starting from Row 3.
+
+    Column layout:
+      A=Company  B=Card Name  C=Last 4  D=Due Date  E=Balance ($)
+      F=Running Total ($)  G=Gmail Message-ID
+
+    The Running Total formula in column F references the previous row's
+    running total (or seeds itself with E if it is the first data row).
+    """
     try:
+        # Discover how many data rows already exist so we can build the
+        # correct relative running-total formula for this new row.
+        existing = (
+            sheets_service.spreadsheets()
+            .values()
+            .get(
+                spreadsheetId=spreadsheet_id,
+                range=f"'{tab_name}'!A3:A",
+            )
+            .execute()
+        )
+        # Row index of the new row (1-based, row 1 = header, row 2 = summary).
+        new_row_number = 3 + len(existing.get("values", []))
+
+        if new_row_number == 3:
+            # First data row: running total equals the balance in the same row.
+            running_total_formula = f"=E{new_row_number}"
+        else:
+            # Subsequent rows: add this row's balance to the previous running total.
+            running_total_formula = f"=F{new_row_number - 1}+E{new_row_number}"
+
+        row = [
+            record.company,
+            record.card_name,
+            record.last_four,
+            record.due_date,
+            record.balance,
+            running_total_formula,  # Column F — Running Total ($)
+            message_id,             # Column G — Gmail Message-ID
+        ]
         sheets_service.spreadsheets().values().append(
             spreadsheetId=spreadsheet_id,
             range=f"'{tab_name}'!A3",
@@ -798,8 +836,12 @@ async def process_new_statements() -> dict:
         }
 
     new_rows = 0
+    processed_internal_ids: list[str] = []  # Gmail internal IDs for mark-as-read
     for email in emails:
         msg_id = email["message_id"]
+        # internal_id is set by the direct fallback; MCP path uses the same id
+        # for both dedup and batchModify since MCP exposes the internal ID.
+        internal_id = email.get("internal_id", msg_id)
         subject = email["subject"]
         body = email["body"]
 
@@ -825,11 +867,19 @@ async def process_new_statements() -> dict:
 
         seen_ids = get_existing_message_ids(sheets_service, spreadsheet_id, month_tab)
         if msg_id in seen_ids:
+            # Already written — still mark as read so it doesn't resurface.
+            processed_internal_ids.append(internal_id)
             continue
 
         append_row_to_sheet(sheets_service, spreadsheet_id, month_tab, record, msg_id)
         new_rows += 1
         sort_tab_by_due_date(sheets_service, spreadsheet_id, tab_sheet_id)
+        processed_internal_ids.append(internal_id)
+
+    # Mark every fetched email as read so it won't be picked up on the next run.
+    if processed_internal_ids:
+        mark_result = mark_emails_read(processed_internal_ids)
+        print(f"[GMAIL] Mark-as-read: {mark_result['message']}")
 
     return {
         "status": "success",
