@@ -46,7 +46,7 @@ chmod +x setup_gcp.sh
 ./setup_gcp.sh
 ```
 
-*This script will prompt for your `PROJECT_ID`, enable the Gmail (`gmail.googleapis.com`), Gmail MCP (`gmailmcp.googleapis.com`), Google Sheets, and Google Drive APIs, and provide the exact URL to configure your Desktop OAuth Consent Screen.*
+*This script will prompt for your `PROJECT_ID`, enable Gmail (`gmail.googleapis.com`), Gmail MCP (`gmailmcp.googleapis.com`), Google Sheets, Google Drive, and Vertex AI (`aiplatform.googleapis.com`) APIs, and provide the exact URL to configure your Desktop OAuth Consent Screen.*
 
 ### 2. Authentication (OAuth Credentials)
 
@@ -71,41 +71,9 @@ Because this app accesses private Gmail data, you must generate a Desktop OAuth 
 > If you skip this step you will see an **"Access blocked"** error in the browser OAuth flow.
 
 
-### 3. Testing with Live Data (Gmail Setup)
+### 3. Installation & Environment Setup
 
-*(Note: If you prefer to evaluate the agent using pre-configured mock data instead of your real inbox, you can skip this step and proceed directly to **Step 4: Staging the Environment**).*
-
-To test the extraction pipeline using your actual Gmail inbox, follow these steps to stage a live email:
-
-**1. Create the Label:**
-Create a new label in your Gmail account named exactly **`Project-Statements`**.
-
-**2. Stage an Email:**
-The agent exclusively searches for emails that have the `Project-Statements` label AND are marked as **Unread**. You can apply this label to a real credit card statement, or simply send an email to yourself to test the LLM extraction.
-
-*Example Mock Email Body to send yourself:*
-> "Hello, your Chase Freedom card ending in 5555 has a statement balance of $450.00. Your minimum payment is due on 2026-07-15."
-
-*(Note: Apply the `Project-Statements` label to this email in your inbox and ensure it remains marked as Unread before running the agent).*
-
-**3. Automate for the Future (Optional):**
-To make the agent fully autonomous for your personal finances, set up a Gmail filter to auto-label incoming statements:
-* Go to Gmail Settings > **Filters and Blocked Addresses** > **Create a new filter**.
-* In the "From" field, enter your bank's notification email (e.g., `alerts@chase.com`) OR in the "Has the words" field, enter `statement balance`.
-* Click **Create filter**.
-* Check the box for **Apply the label** and choose `Project-Statements`.
-
-### 4. Staging the Environment (Mock Data)
-
-To test the LLM's analytical capabilities without using real financial data, run the mock generator. This script autonomously builds a Google Drive folder and creates a live, multi-tab spreadsheet populated with 12 months of carefully engineered financial data (including month-over-month debt creep, spending spikes, and missing statements).
-
-```bash
-python generate_mock_sheet.py
-```
-
-### 5. Installation & Execution
-
-Create a virtual environment, install dependencies, and run the agent. It will connect to the Google Sheets API, process the mock data (or live data), invoke the Agent Skills workflows, and log anomalies into the Insights tab!
+Create a virtual environment and install the required dependencies (this must be completed before running any helper scripts or launching the agent):
 
 ```bash
 python -m venv venv
@@ -115,38 +83,62 @@ source venv/bin/activate  # On Windows use: venv\Scripts\activate
 agents-cli install
 ```
 
-#### Authenticating with Gemini
+### 4. Staging the Environment (Optional Data Seeding)
 
-You have two options — pick whichever suits your setup:
+You have two independent ways to test and evaluate the agent: with live statements or simulated mock data. Pick one or both:
 
-**Option A — Google AI Studio API key** *(simplest, no GCP project required)*
+#### Option A: Seed Simulated Mock Data (Recommended for full Analytical Engine evaluation)
+To test the LLM's analytical capabilities without waiting for real billing cycles, run the mock generator script. This script connects to your Google Drive and creates a live, multi-tab spreadsheet populated with 12 months of financial data containing carefully designed anomalies (such as month-over-month debt creep, spending spikes, and missing statements).
+
+Make sure your virtual environment is activated before running this command:
+```bash
+python generate_mock_sheet.py
+```
+
+#### Option B: Test with Live Gmail Data
+To test the extraction pipeline using your actual Gmail inbox, stage a live statement email:
+
+1. **Create the Label**: Create a label in your Gmail account named exactly **`Project-Statements`**.
+2. **Stage an Email**: Send an email to yourself or label a real statement email. The agent exclusively searches for emails that have the `Project-Statements` label AND are marked as **Unread**.
+   *Example Mock Email Body to send yourself:*
+   > "Hello, your Chase Freedom card ending in 5555 has a statement balance of $450.00. Your minimum payment is due on 2026-07-15."
+   *(Ensure it remains marked as Unread).*
+3. **Automate for the Future (Optional)**: Set up a Gmail filter to auto-label incoming bank statement notifications as `Project-Statements`.
+
+### 5. Authenticating with Gemini
+
+You have two options — pick whichever suits your preference:
+
+#### Option A: Google AI Studio API Key (Simplest, no GCP Vertex Setup required)
+Set the `GEMINI_API_KEY` environment variable:
 ```bash
 export GEMINI_API_KEY='your_gemini_api_key_here'
 ```
-Get a free key at [aistudio.google.com](https://aistudio.google.com/apikey).
+*(Get a free key at [aistudio.google.com](https://aistudio.google.com/apikey))*
 
-**Option B — Google Cloud Application Default Credentials** *(uses your existing GCP project, no API key needed)*
+#### Option B: Google Cloud Application Default Credentials (Uses Vertex AI)
+If you have run `setup_gcp.sh` and want to route calls through Google Cloud's Vertex AI:
 ```bash
 gcloud auth application-default login
 ```
-This authenticates via your Google account and routes requests through Vertex AI using the project configured in Step 1. No environment variable is required — the agent detects the credentials automatically.
+This authenticates via your Google account. The agent detects these credentials and Vertex AI automatically. No environment variable is needed.
 
----
+### 6. Execution
+
+Start the interactive playground (opens a browser window for OAuth consent on the first run of the Gmail/Sheets tool):
 
 ```bash
-# Start the interactive playground (opens a browser window for OAuth consent on first run)
 agents-cli playground
 ```
 
-#### Example conversation prompts:
+#### Example conversation prompts to try:
 * *"Read my unread statement emails"* (fetches Gmail statements via MCP, parses details with Gemini, appends to month tabs, and sorts by due date)
 * *"Analyze my credit card spending for 2025 and 2026"* (fetches historical sheet data and logs anomalies/insights to Insights_Log)
 * *"Show my current spreadsheet status"* (provides the current month's row count and balance totals)
 
+### 7. Running the Air-Gapped Test Suite
 
-### 6. Running the Air-Gapped Test Suite
-
-This project includes a mock-driven evaluation suite to prove the extraction, tool calling, and assertion logic work without making live API calls.
+This project includes a mock-driven offline evaluation suite to verify tool calling, extraction, and sheets logic without mutating any live remote APIs:
 
 ```bash
 # Run tests offline to ensure no live API mutations occur during evaluation
