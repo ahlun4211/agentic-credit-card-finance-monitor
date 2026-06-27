@@ -562,15 +562,17 @@ class TestLogInsightToSheetImpl:
         sheets = self._mock_sheets_no_existing()
         log_insight_to_sheet_impl(
             sheets, "ss-id", INSIGHTS_TAB,
-            "DebtCreep", "Balance rose 6 months consecutively", "Medium"
+            "DebtCreep", "Balance rose 6 months consecutively", "Medium",
+            "2025 vs 2026"
         )
         call_kwargs = sheets.spreadsheets().values().append.call_args
         body = call_kwargs.kwargs["body"]
         row = body["values"][0]
-        # row = [timestamp, category, observation, severity]
-        assert row[1] == "DebtCreep"
-        assert row[2] == "Balance rose 6 months consecutively"
-        assert row[3] == "Medium"
+        # row = [timestamp, time_period_compared, category, observation, severity]
+        assert row[1] == "2025 vs 2026"
+        assert row[2] == "DebtCreep"
+        assert row[3] == "Balance rose 6 months consecutively"
+        assert row[4] == "Medium"
 
     def test_timestamp_is_iso_format(self):
         sheets = self._mock_sheets_no_existing()
@@ -711,13 +713,13 @@ class TestGetExistingInsights:
         sheets.spreadsheets().values().get().execute.side_effect = _http_error(500)
         assert _get_existing_insights(sheets, "ss-id", INSIGHTS_TAB) == set()
 
-    def test_reads_from_b2_c_range(self):
-        """Verify the correct sheet range is read (skips header, columns B and C)."""
+    def test_reads_from_c2_d_range(self):
+        """Verify the correct sheet range is read (skips header, columns C and D)."""
         sheets = MagicMock()
         sheets.spreadsheets().values().get().execute.return_value = {"values": []}
         _get_existing_insights(sheets, "ss-id", INSIGHTS_TAB)
         call_kwargs = sheets.spreadsheets().values().get.call_args
-        assert call_kwargs.kwargs["range"] == f"'{INSIGHTS_TAB}'!B2:C"
+        assert call_kwargs.kwargs["range"] == f"'{INSIGHTS_TAB}'!C2:D"
 
 
 # ===========================================================================
@@ -929,8 +931,15 @@ class TestSetupFrozenHeader:
 
         setup_frozen_header(sheets, "ss-id", 5, "January", HEADER_ROW)
 
-        call_kwargs = sheets.spreadsheets().batchUpdate.call_args
-        body = call_kwargs.kwargs["body"]
+        calls = sheets.spreadsheets().batchUpdate.call_args_list
+        actual_call = None
+        for call in calls:
+            if "body" in call.kwargs:
+                actual_call = call
+                break
+
+        assert actual_call is not None, "No batchUpdate call found with body argument"
+        body = actual_call.kwargs["body"]
         freeze_request = body["requests"][0]["updateSheetProperties"]
         assert freeze_request["properties"]["gridProperties"]["frozenRowCount"] == 1
         assert freeze_request["properties"]["gridProperties"]["frozenColumnCount"] == 4
@@ -996,8 +1005,8 @@ class TestConstants:
     def test_header_row_contains_message_id(self):
         assert any("Message-ID" in h or "Message ID" in h for h in HEADER_ROW)
 
-    def test_insights_header_has_4_columns(self):
-        assert len(INSIGHTS_HEADER) == 4
+    def test_insights_header_has_5_columns(self):
+        assert len(INSIGHTS_HEADER) == 5
 
     def test_folder_name_matches_expected(self):
         assert FOLDER_NAME == "Agentic Credit Card Finance Monitor"

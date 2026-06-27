@@ -146,7 +146,7 @@ def create_mock_environment():
     print("Injecting anomalous full-year mock data...")
     data_payloads = [
         {'range': 'Summary!A1', 'values': summary_data},
-        {'range': 'Insights_Log!A1', 'values': [["Date", "Category", "Observation", "Severity"]]}
+        {'range': 'Insights_Log!A1', 'values': [["Timestamp", "Time Period Compared", "Category", "Observation", "Severity"]]}
     ]
     
     for month, tab_rows in tabs_data.items():

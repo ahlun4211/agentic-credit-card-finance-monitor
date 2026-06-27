@@ -22,7 +22,7 @@ def _get_existing_insights(
 ) -> set[tuple[str, str]]:
     """
     Return a set of (category, observation) pairs already present in the
-    Insights_Log tab by reading columns B and C from row 2 downwards.
+    Insights_Log tab by reading columns C and D from row 2 downwards.
 
     Returns an empty set on HTTP error (fail-open: prefer a duplicate
     over blocking every subsequent log call).
@@ -33,8 +33,8 @@ def _get_existing_insights(
             .values()
             .get(
                 spreadsheetId=spreadsheet_id,
-                # Columns B (category) and C (observation), skipping header row 1
-                range=f"'{tab_name}'!B2:C",
+                # Columns C (category) and D (observation), skipping header row 1
+                range=f"'{tab_name}'!C2:D",
             )
             .execute()
         )
@@ -55,6 +55,7 @@ def log_insight_to_sheet_impl(
     category: str,
     observation: str,
     severity: str,
+    time_period_compared: str = "",
 ) -> dict:
     """
     Append a single insight row to the Insights_Log tab.
@@ -78,7 +79,7 @@ def log_insight_to_sheet_impl(
 
     # --- Append new insight ---
     timestamp = datetime.now().isoformat(timespec="seconds")
-    row = [timestamp, category, observation, severity]
+    row = [timestamp, time_period_compared, category, observation, severity]
     try:
         sheets_service.spreadsheets().values().append(
             spreadsheetId=spreadsheet_id,

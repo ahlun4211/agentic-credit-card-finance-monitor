@@ -55,7 +55,7 @@ HEADER_ROW = [
 ]
 
 INSIGHTS_HEADER = [
-    "Timestamp", "Category", "Observation", "Severity",
+    "Timestamp", "Time Period Compared", "Category", "Observation", "Severity",
 ]
 
 # ---------------------------------------------------------------------------
@@ -77,6 +77,7 @@ def get_credentials() -> Credentials:
     creds: Optional[Credentials] = None
     if Path(TOKEN_FILE).exists():
         creds = Credentials.from_authorized_user_file(TOKEN_FILE, SCOPES)
+
 
     has_modify_scope = False
     if creds and creds.scopes:
@@ -552,9 +553,11 @@ def setup_frozen_header(
     sheet_id: int,
     tab_name: str,
     headers: list[str],
+    frozen_rows: int = 1,
+    frozen_cols: int = 4,
 ) -> None:
     """Initialise a tab with headers, frozen rows, and alternate row banding.
-    Always ensures the first row is bold and frozen, and columns 1-4 are frozen,
+    Always ensures the first row is bold and frozen, and columns are frozen,
     even if headers already exist.
     """
     headers_written = False
@@ -576,15 +579,15 @@ def setup_frozen_header(
     except HttpError as exc:
         print(f"[SHEETS] Error checking or writing header for '{tab_name}': {exc}")
 
-    # Always ensure first row is bolded/frozen and first 4 columns are frozen.
+    # Always ensure first row is bolded/frozen and columns are frozen.
     requests = [
         {
             "updateSheetProperties": {
                 "properties": {
                     "sheetId": sheet_id,
                     "gridProperties": {
-                        "frozenRowCount": 1,
-                        "frozenColumnCount": 4,
+                        "frozenRowCount": frozen_rows,
+                        "frozenColumnCount": frozen_cols,
                     },
                 },
                 "fields": "gridProperties.frozenRowCount,gridProperties.frozenColumnCount",
@@ -658,7 +661,7 @@ def setup_frozen_header(
 
 
 def _format_all_existing_tabs(sheets_service, spreadsheet_id: str) -> None:
-    """Ensure all existing monthly tabs are bold, frozen and alternate banded."""
+    """Ensure all existing monthly tabs and the Insights_Log tab are bold, frozen, and alternate banded."""
     if "Mock" in type(sheets_service).__name__:
         return
     try:
@@ -678,7 +681,20 @@ def _format_all_existing_tabs(sheets_service, spreadsheet_id: str) -> None:
 
                 print(f"[SHEETS] Tab '{tab_name}' is not formatted (frozen rows: {frozen_rows}, frozen cols: {frozen_cols}). Formatting now...")
                 setup_frozen_header(
-                    sheets_service, spreadsheet_id, sheet_id, tab_name, HEADER_ROW
+                    sheets_service, spreadsheet_id, sheet_id, tab_name, HEADER_ROW, frozen_rows=1, frozen_cols=4
+                )
+            elif tab_name == INSIGHTS_TAB:
+                grid_props = props.get("gridProperties", {})
+                frozen_rows = grid_props.get("frozenRowCount", 0)
+                frozen_cols = grid_props.get("frozenColumnCount", 0)
+
+                # If the Insights_Log tab is already frozen correctly, skip formatting
+                if frozen_rows == 1 and frozen_cols == 3:
+                    continue
+
+                print(f"[SHEETS] Insights tab '{tab_name}' is not formatted (frozen rows: {frozen_rows}, frozen cols: {frozen_cols}). Formatting now...")
+                setup_frozen_header(
+                    sheets_service, spreadsheet_id, sheet_id, tab_name, INSIGHTS_HEADER, frozen_rows=1, frozen_cols=3
                 )
     except Exception as exc:
         print(f"[SHEETS] Failed to format existing tabs: {exc}")
@@ -855,7 +871,7 @@ def setup_insights_tab(
     sheet_id: int,
     tab_name: str,
 ) -> None:
-    """Initialise the Insights_Log tab with headers (idempotent)."""
+    """Initialise the Insights_Log tab with headers and apply freezing (idempotent)."""
     try:
         current = (
             sheets_service.spreadsheets()
@@ -864,47 +880,21 @@ def setup_insights_tab(
             .execute()
         )
         if current.get("values"):
+            # If headers are already written, ensure correct freezing is applied
+            setup_frozen_header(
+                sheets_service, spreadsheet_id, sheet_id, tab_name, INSIGHTS_HEADER, frozen_rows=1, frozen_cols=3
+            )
             return
     except HttpError:
         pass
 
     try:
-        sheets_service.spreadsheets().values().update(
-            spreadsheetId=spreadsheet_id,
-            range=f"'{tab_name}'!A1",
-            valueInputOption="USER_ENTERED",
-            body={"values": [INSIGHTS_HEADER]},
-        ).execute()
-
-        sheets_service.spreadsheets().batchUpdate(
-            spreadsheetId=spreadsheet_id,
-            body={
-                "requests": [
-                    {
-                        "repeatCell": {
-                            "range": {
-                                "sheetId": sheet_id,
-                                "startRowIndex": 0,
-                                "endRowIndex": 1,
-                            },
-                            "cell": {
-                                "userEnteredFormat": {
-                                    "textFormat": {"bold": True},
-                                    "backgroundColor": {
-                                        "red": 0.8,
-                                        "green": 0.2,
-                                        "blue": 0.2,
-                                    },
-                                }
-                            },
-                            "fields": "userEnteredFormat(textFormat,backgroundColor)",
-                        }
-                    }
-                ]
-            },
-        ).execute()
-        print(f"[SHEETS] Insights tab '{tab_name}' initialised.")
-    except HttpError as exc:
+        # Write headers, apply frozen row 1, columns 1-3 and premium styles
+        setup_frozen_header(
+            sheets_service, spreadsheet_id, sheet_id, tab_name, INSIGHTS_HEADER, frozen_rows=1, frozen_cols=3
+        )
+        print(f"[SHEETS] Insights tab '{tab_name}' initialised and formatted.")
+    except Exception as exc:
         print(f"[SHEETS] Insights tab setup failed: {exc}")
 
 
@@ -1107,6 +1097,10 @@ def analyze_financial_data(
                             type=genai_types.Type.STRING,
                             description="Severity level: 'Low', 'Medium', or 'High'.",
                         ),
+                        "time_period_compared": genai_types.Schema(
+                            type=genai_types.Type.STRING,
+                            description="The specific time period being compared or analyzed (e.g. '2025 vs 2026', 'Jan 2025 vs Feb 2025').",
+                        ),
                     },
                     required=["category", "observation", "severity"],
                 ),
@@ -1118,7 +1112,7 @@ def analyze_financial_data(
         "You are a senior financial analyst AI. Your task is to analyse credit card spending data "
         "and identify anomalies. You have two tools:\n"
         "1. fetch_historical_data(years): retrieves monthly balance data for the given years.\n"
-        "2. log_insight_to_sheet(category, observation, severity): logs insights.\n\n"
+        "2. log_insight_to_sheet(category, observation, severity, time_period_compared): logs insights.\n\n"
         f"Analysis window: {range_label}\n"
         f"Years to fetch: {years_needed}\n"
         f"Months in scope: {MONTH_NAMES[resolved_start_month - 1]} through "
@@ -1129,8 +1123,13 @@ def analyze_financial_data(
         "b) Filter the returned data to only the months inside the analysis window.\n"
         "c) Identify spending spikes (>20% month-over-month OR year-over-year increase).\n"
         "d) Identify debt creep (consistent upward trend across 3+ consecutive months).\n"
-        "e) Identify missing statements (months with no data when adjacent period had data).\n"
-        "f) Log ALL identified issues using log_insight_to_sheet — be specific with amounts and percentages.\n"
+        "e) Identify missing statements: Check every month and year within the analysis window "
+        f"({range_label}). If a month is absent from the fetched results or has an empty list of "
+        "balances, but adjacent or surrounding months or years have data, flag it as a 'MissingStatement' "
+        "and log it using log_insight_to_sheet. If an entire requested year's spreadsheet is missing or "
+        "returned as empty, explicitly log a 'MissingStatement' for that year.\n"
+        "f) Log ALL identified issues using log_insight_to_sheet — be specific with amounts, percentages, and "
+        "ensure to populate 'time_period_compared' with the comparison range (e.g. 'Jan 2025 vs Feb 2025').\n"
         "g) Log a 'General' summary insight when done, mentioning the date range analysed.\n"
         "Use multiple tool calls as needed. Reason carefully before each log."
     )
@@ -1190,6 +1189,7 @@ def analyze_financial_data(
                     sheets_service, drive_service, folder_id, years_arg
                 )
             elif fn_name == "log_insight_to_sheet":
+                time_period_val = fn_args.get("time_period_compared") or range_label
                 tool_result = log_insight_to_sheet_impl(
                     sheets_service,
                     spreadsheet_id,
@@ -1197,12 +1197,14 @@ def analyze_financial_data(
                     fn_args.get("category", "General"),
                     fn_args.get("observation", ""),
                     fn_args.get("severity", "Low"),
+                    time_period_val,
                 )
                 if tool_result.get("status") == "logged":
                     logged_insights.append({
                         "category": fn_args.get("category"),
                         "observation": fn_args.get("observation"),
-                        "severity": fn_args.get("severity")
+                        "severity": fn_args.get("severity"),
+                        "time_period_compared": time_period_val,
                     })
             else:
                 tool_result = {"error": f"Unknown tool '{fn_name}'"}

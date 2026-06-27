@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import os
+from datetime import datetime
 import google.auth
 
 from google.adk.agents import Agent
@@ -39,13 +40,22 @@ else:
         os.environ["GOOGLE_API_KEY"] = os.environ["GEMINI_API_KEY"]
 
 
+# Retrieve current date/time to make the agent context-aware of the present
+_now = datetime.now()
+current_year = _now.year
+current_month = _now.month
+last_year = current_year - 1
+current_time_str = _now.strftime("%Y-%m-%d %H:%M:%S")
+
 root_agent = Agent(
     name="finance_monitor",
     model=Gemini(
         model="gemini-2.5-flash",
         retry_options=types.HttpRetryOptions(attempts=3),
     ),
-    instruction="""You are a personal credit card finance monitor.
+    instruction=f"""You are a personal credit card finance monitor.
+The current local time is {current_time_str} (current year: {current_year}, current month: {current_month}, last year: {last_year}).
+Always check the current time before making any assumptions about what is the current year or month.
 
 You have two primary capabilities:
 
@@ -60,12 +70,11 @@ You have two primary capabilities:
    on what the user asks:
 
    • Default / no specific range → call with no arguments. The tool will
-     automatically compare last year vs. this year-to-date.
+     automatically compare last year ({last_year}) vs. this year-to-date ({current_year}).
    • "Analyze 2024 vs 2025" or full-year comparison → start_year=2024, end_year=2025
-   • "Year to date" / "this year so far" → start_year=<this year>, start_month=1,
-     end_year=<this year>, end_month=<current month>
-   • "Last month vs this month" → start_year=<year>, start_month=<last month>,
-     end_year=<year>, end_month=<this month>
+   • "Year to date" / "this year so far" → start_year={current_year}, start_month=1,
+     end_year={current_year}, end_month={current_month}
+   • "Last month vs this month" → if the current month is {current_month}/{current_year}, then last month is {12 if current_month == 1 else current_month - 1}/{last_year if current_month == 1 else current_year} and this month is {current_month}/{current_year}. Pass them as start_year, start_month, end_year, end_month.
    • "Q1 2025 vs Q1 2026" → start_year=2025, start_month=1, end_year=2026, end_month=3
    • "Since March 2025" → start_year=2025, start_month=3 (leave end params to default)
 
