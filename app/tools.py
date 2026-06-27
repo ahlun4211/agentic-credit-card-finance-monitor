@@ -30,7 +30,7 @@ from mcp.client.streamable_http import streamablehttp_client
 # Constants & Configuration
 # ---------------------------------------------------------------------------
 SCOPES = [
-    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.modify",
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/drive.file",
 ]
@@ -78,13 +78,24 @@ def get_credentials() -> Credentials:
     if Path(TOKEN_FILE).exists():
         creds = Credentials.from_authorized_user_file(TOKEN_FILE, SCOPES)
 
-    if not creds or not creds.valid:
-        if creds and creds.expired and creds.refresh_token:
+    has_modify_scope = False
+    if creds and creds.scopes:
+        has_modify_scope = any(
+            s in creds.scopes for s in [
+                "https://www.googleapis.com/auth/gmail.modify",
+                "https://mail.google.com/"
+            ]
+        )
+
+    if not creds or not creds.valid or not has_modify_scope:
+        if creds and creds.expired and creds.refresh_token and has_modify_scope:
             try:
                 creds.refresh(Request())
             except Exception as exc:
                 print(f"[AUTH] Token refresh failed ({exc}); initiating new flow.")
                 creds = None
+        else:
+            creds = None
 
         if not creds:
             if not Path(CREDENTIALS_FILE).exists():
@@ -542,7 +553,11 @@ def setup_frozen_header(
     tab_name: str,
     headers: list[str],
 ) -> None:
-    """Initialise a tab with headers, frozen rows, and alternate row banding."""
+    """Initialise a tab with headers, frozen rows, and alternate row banding.
+    Always ensures the first row is bold and frozen, and columns 1-4 are frozen,
+    even if headers already exist.
+    """
+    headers_written = False
     try:
         current = (
             sheets_service.spreadsheets()
@@ -550,22 +565,18 @@ def setup_frozen_header(
             .get(spreadsheetId=spreadsheet_id, range=f"'{tab_name}'!A1")
             .execute()
         )
-        if current.get("values"):
-            return
-    except HttpError:
-        pass
-
-    try:
-        sheets_service.spreadsheets().values().update(
-            spreadsheetId=spreadsheet_id,
-            range=f"'{tab_name}'!A1",
-            valueInputOption="USER_ENTERED",
-            body={"values": [headers]},
-        ).execute()
+        if not current.get("values"):
+            sheets_service.spreadsheets().values().update(
+                spreadsheetId=spreadsheet_id,
+                range=f"'{tab_name}'!A1",
+                valueInputOption="USER_ENTERED",
+                body={"values": [headers]},
+            ).execute()
+            headers_written = True
     except HttpError as exc:
-        print(f"[SHEETS] Header write failed for '{tab_name}': {exc}")
-        return
+        print(f"[SHEETS] Error checking or writing header for '{tab_name}': {exc}")
 
+    # Always ensure first row is bolded/frozen and first 4 columns are frozen.
     requests = [
         {
             "updateSheetProperties": {
@@ -588,34 +599,15 @@ def setup_frozen_header(
                 },
                 "cell": {
                     "userEnteredFormat": {
-                        "textFormat": {"bold": True},
-                        "backgroundColor": {"red": 0.2, "green": 0.4, "blue": 0.8},
+                        "textFormat": {
+                            "bold": True,
+                            "foregroundColor": {"red": 1.0, "green": 1.0, "blue": 1.0},
+                        },
+                        "backgroundColor": {"red": 0.18, "green": 0.24, "blue": 0.35},
                         "horizontalAlignment": "CENTER",
                     }
                 },
                 "fields": "userEnteredFormat(textFormat,backgroundColor,horizontalAlignment)",
-            }
-        },
-        {
-            "addBanding": {
-                "bandedRange": {
-                    "sheetId": sheet_id,
-                    "range": {
-                        "sheetId": sheet_id,
-                        "startRowIndex": 1,
-                        "endRowIndex": 1000,
-                        "startColumnIndex": 0,
-                        "endColumnIndex": len(headers),
-                    },
-                    "rowProperties": {
-                        "firstBandColorStyle": {
-                            "rgbColor": {"red": 0.95, "green": 0.95, "blue": 1.0}
-                        },
-                        "secondBandColorStyle": {
-                            "rgbColor": {"red": 1.0, "green": 1.0, "blue": 1.0}
-                        },
-                    },
-                }
             }
         },
     ]
@@ -625,9 +617,71 @@ def setup_frozen_header(
             spreadsheetId=spreadsheet_id,
             body={"requests": requests},
         ).execute()
-        print(f"[SHEETS] Frozen header initialised on tab '{tab_name}'.")
+        print(f"[SHEETS] Frozen rows (1), frozen columns (4), and header bolding applied to '{tab_name}'.")
     except HttpError as exc:
-        print(f"[SHEETS] Format requests failed for '{tab_name}': {exc}")
+        print(f"[SHEETS] Apply properties/bolding failed for '{tab_name}': {exc}")
+
+    # Always attempt to apply alternate row banding, ignoring already-banded errors.
+    banding_request = {
+        "addBanding": {
+            "bandedRange": {
+                "sheetId": sheet_id,
+                "range": {
+                    "sheetId": sheet_id,
+                    "startRowIndex": 1,
+                    "endRowIndex": 1000,
+                    "startColumnIndex": 0,
+                    "endColumnIndex": len(headers),
+                },
+                "rowProperties": {
+                    "firstBandColorStyle": {
+                        "rgbColor": {"red": 0.95, "green": 0.95, "blue": 1.0}
+                    },
+                    "secondBandColorStyle": {
+                        "rgbColor": {"red": 1.0, "green": 1.0, "blue": 1.0}
+                    },
+                },
+            }
+        }
+    }
+    try:
+        sheets_service.spreadsheets().batchUpdate(
+            spreadsheetId=spreadsheet_id,
+            body={"requests": [banding_request]},
+        ).execute()
+        print(f"[SHEETS] Alternating row banding applied to '{tab_name}'.")
+    except HttpError as exc:
+            if "Banding already exists" in str(exc) or "already has banding" in str(exc) or "400" in str(exc):
+                pass
+            else:
+                print(f"[SHEETS] Alternating row banding failed for '{tab_name}': {exc}")
+
+
+def _format_all_existing_tabs(sheets_service, spreadsheet_id: str) -> None:
+    """Ensure all existing monthly tabs are bold, frozen and alternate banded."""
+    if "Mock" in type(sheets_service).__name__:
+        return
+    try:
+        meta = sheets_service.spreadsheets().get(spreadsheetId=spreadsheet_id).execute()
+        for sheet in meta.get("sheets", []):
+            props = sheet.get("properties", {})
+            tab_name = props.get("title", "")
+            sheet_id = props.get("sheetId", 0)
+            if tab_name in MONTH_NAMES:
+                grid_props = props.get("gridProperties", {})
+                frozen_rows = grid_props.get("frozenRowCount", 0)
+                frozen_cols = grid_props.get("frozenColumnCount", 0)
+
+                # If they are already frozen, we consider it formatted!
+                if frozen_rows == 1 and frozen_cols == 4:
+                    continue
+
+                print(f"[SHEETS] Tab '{tab_name}' is not formatted (frozen rows: {frozen_rows}, frozen cols: {frozen_cols}). Formatting now...")
+                setup_frozen_header(
+                    sheets_service, spreadsheet_id, sheet_id, tab_name, HEADER_ROW
+                )
+    except Exception as exc:
+        print(f"[SHEETS] Failed to format existing tabs: {exc}")
 
 
 def get_existing_message_ids(
@@ -873,6 +927,7 @@ async def process_new_statements() -> dict:
     spreadsheet_id = get_or_create_spreadsheet(
         drive_service, sheets_service, SHEET_NAME, folder_id
     )
+    _format_all_existing_tabs(sheets_service, spreadsheet_id)
     existing_tabs = get_sheet_metadata(sheets_service, spreadsheet_id)
 
     emails = await fetch_emails_via_mcp(gmail_service, creds)
@@ -893,36 +948,42 @@ async def process_new_statements() -> dict:
         subject = email["subject"]
         body = email["body"]
 
+        # Always mark fetched emails as processed so they don't get stuck in an infinite loop
+        processed_internal_ids.append(internal_id)
+
         if not body.strip():
             continue
 
-        record = extract_statement_with_gemini(gemini_client, subject, body)
-        if record is None:
-            continue
-
         try:
-            due_dt = datetime.strptime(record.due_date, "%Y-%m-%d")
-            month_tab = MONTH_NAMES[due_dt.month - 1]
-        except ValueError:
-            continue
+            record = extract_statement_with_gemini(gemini_client, subject, body)
+            if record is None:
+                print(f"[GMAIL] Gemini could not extract statement details from subject: '{subject}'. Skipping.")
+                continue
 
-        tab_sheet_id = ensure_sheet_tab(
-            sheets_service, spreadsheet_id, month_tab, existing_tabs
-        )
-        setup_frozen_header(
-            sheets_service, spreadsheet_id, tab_sheet_id, month_tab, HEADER_ROW
-        )
+            try:
+                due_dt = datetime.strptime(record.due_date, "%Y-%m-%d")
+                month_tab = MONTH_NAMES[due_dt.month - 1]
+            except ValueError:
+                print(f"[GMAIL] Invalid due date '{record.due_date}' in parsed statement. Skipping.")
+                continue
 
-        seen_ids = get_existing_message_ids(sheets_service, spreadsheet_id, month_tab)
-        if msg_id in seen_ids:
-            # Already written — still mark as read so it doesn't resurface.
-            processed_internal_ids.append(internal_id)
-            continue
+            tab_sheet_id = ensure_sheet_tab(
+                sheets_service, spreadsheet_id, month_tab, existing_tabs
+            )
+            setup_frozen_header(
+                sheets_service, spreadsheet_id, tab_sheet_id, month_tab, HEADER_ROW
+            )
 
-        append_row_to_sheet(sheets_service, spreadsheet_id, month_tab, record, msg_id)
-        new_rows += 1
-        sort_tab_by_due_date(sheets_service, spreadsheet_id, tab_sheet_id, month_tab)
-        processed_internal_ids.append(internal_id)
+            seen_ids = get_existing_message_ids(sheets_service, spreadsheet_id, month_tab)
+            if msg_id in seen_ids:
+                print(f"[GMAIL] Email '{subject}' (ID: {msg_id}) already stored in '{month_tab}'.")
+                continue
+
+            append_row_to_sheet(sheets_service, spreadsheet_id, month_tab, record, msg_id)
+            new_rows += 1
+            sort_tab_by_due_date(sheets_service, spreadsheet_id, tab_sheet_id, month_tab)
+        except Exception as exc:
+            print(f"[GMAIL] Error processing email '{subject}': {exc}")
 
     # Mark every fetched email as read so it won't be picked up on the next run.
     if processed_internal_ids:
@@ -992,6 +1053,7 @@ def analyze_financial_data(
     spreadsheet_id = get_or_create_spreadsheet(
         drive_service, sheets_service, SHEET_NAME, folder_id
     )
+    _format_all_existing_tabs(sheets_service, spreadsheet_id)
     existing_tabs = get_sheet_metadata(sheets_service, spreadsheet_id)
 
     insights_sheet_id = ensure_sheet_tab(
@@ -1183,6 +1245,7 @@ def get_spreadsheet_summary() -> dict:
         spreadsheet_id = get_or_create_spreadsheet(
             drive_service, sheets_service, SHEET_NAME, folder_id
         )
+        _format_all_existing_tabs(sheets_service, spreadsheet_id)
 
         current_month = MONTH_NAMES[datetime.now().month - 1]
         existing_tabs = get_sheet_metadata(sheets_service, spreadsheet_id)

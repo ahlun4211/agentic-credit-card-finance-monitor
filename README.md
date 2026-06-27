@@ -31,7 +31,7 @@ To prevent the LLM from accidentally corrupting aggregation formulas, the agent 
 2. **Custom Agent Skills (.agents/skills/):** Directly addresses the rubric requirement for custom tools by implementing the Agent Skills format. The repository contains a `.agents/skills/` directory with discrete `SKILL.md` files that package our custom Python execution scripts (`fetch_historical_data_impl` and `log_insight_to_sheet_impl`), providing the LLM with procedural memory while strictly managing the active token budget.
 
 3. **Security Features:** * **Local Execution:** Data moves directly from Google to the local machine, and back to Google Drive. No third-party databases are used.
-   * **Least Privilege:** Uses strict, limited OAuth scopes (`https://www.googleapis.com/auth/gmail.readonly`, `https://www.googleapis.com/auth/spreadsheets`, and `https://www.googleapis.com/auth/drive.file`).
+   * **Least Privilege:** Uses strict, limited OAuth scopes (`https://www.googleapis.com/auth/gmail.modify`, `https://www.googleapis.com/auth/spreadsheets`, and `https://www.googleapis.com/auth/drive.file`).
 
 4. **Deployability & Documentation:** Includes an automated setup script, a live mock-data generator, and an offline test suite for frictionless grader evaluation.
 
