@@ -100,10 +100,27 @@ source venv/bin/activate  # On Windows use: venv\Scripts\activate
 
 # Install the project and ADK dependencies
 agents-cli install
+```
 
-# Set your Gemini API key (required before running the agent)
+#### Authenticating with Gemini
+
+You have two options — pick whichever suits your setup:
+
+**Option A — Google AI Studio API key** *(simplest, no GCP project required)*
+```bash
 export GEMINI_API_KEY='your_gemini_api_key_here'
+```
+Get a free key at [aistudio.google.com](https://aistudio.google.com/apikey).
 
+**Option B — Google Cloud Application Default Credentials** *(uses your existing GCP project, no API key needed)*
+```bash
+gcloud auth application-default login
+```
+This authenticates via your Google account and routes requests through Vertex AI using the project configured in Step 1. No environment variable is required — the agent detects the credentials automatically.
+
+---
+
+```bash
 # Start the interactive playground (opens a browser window for OAuth consent on first run)
 agents-cli playground
 ```
@@ -112,6 +129,7 @@ agents-cli playground
 * *"Read my unread statement emails"* (fetches Gmail statements via MCP, parses details with Gemini, appends to month tabs, and sorts by due date)
 * *"Analyze my credit card spending for 2025 and 2026"* (fetches historical sheet data and logs anomalies/insights to Insights_Log)
 * *"Show my current spreadsheet status"* (provides the current month's row count and balance totals)
+
 
 ### 6. Running the Air-Gapped Test Suite
 
