@@ -574,9 +574,12 @@ def setup_frozen_header(
             "updateSheetProperties": {
                 "properties": {
                     "sheetId": sheet_id,
-                    "gridProperties": {"frozenRowCount": 2},
+                    "gridProperties": {
+                        "frozenRowCount": 2,
+                        "frozenColumnCount": 4,
+                    },
                 },
-                "fields": "gridProperties.frozenRowCount",
+                "fields": "gridProperties.frozenRowCount,gridProperties.frozenColumnCount",
             }
         },
         {

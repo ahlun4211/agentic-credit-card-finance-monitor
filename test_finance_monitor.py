@@ -919,6 +919,7 @@ class TestSetupFrozenHeader:
         body = call_kwargs.kwargs["body"]
         freeze_request = body["requests"][0]["updateSheetProperties"]
         assert freeze_request["properties"]["gridProperties"]["frozenRowCount"] == 2
+        assert freeze_request["properties"]["gridProperties"]["frozenColumnCount"] == 4
 
 
 # ===========================================================================
