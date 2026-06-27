@@ -42,7 +42,7 @@ else:
 root_agent = Agent(
     name="finance_monitor",
     model=Gemini(
-        model="gemini-2.0-flash",
+        model="gemini-2.5-flash",
         retry_options=types.HttpRetryOptions(attempts=3),
     ),
     instruction="""You are a personal credit card finance monitor.

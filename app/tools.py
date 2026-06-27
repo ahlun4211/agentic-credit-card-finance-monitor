@@ -43,7 +43,7 @@ FOLDER_NAME = "Agentic Credit Card Finance Monitor"
 CURRENT_YEAR = datetime.now().year
 SHEET_NAME = f"Monthly_Finances_{CURRENT_YEAR}"
 INSIGHTS_TAB = "Insights_Log"
-GEMINI_MODEL = "gemini-2.0-flash"
+GEMINI_MODEL = "gemini-2.5-flash"
 
 MONTH_NAMES = [
     "January", "February", "March", "April", "May", "June",
