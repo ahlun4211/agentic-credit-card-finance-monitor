@@ -889,15 +889,53 @@ async def process_new_statements() -> dict:
     }
 
 
-def analyze_financial_data(years: list[int]) -> dict:
-    """Fetch historical monthly balance data, identify spending spikes, debt creep, or missing statements, and log to Insights_Log.
+def analyze_financial_data(
+    start_year: int | None = None,
+    start_month: int | None = None,
+    end_year: int | None = None,
+    end_month: int | None = None,
+) -> dict:
+    """Fetch monthly balance data and identify spending spikes, debt creep, or missing statements.
+
+    Supports four analysis modes based on the parameters provided:
+    - **Default (no args)**: compares last calendar year vs. the current year-to-date,
+      then drills into last month vs. this month.
+    - **Full-year comparison**: pass start_year and end_year (e.g. 2024 → 2025).
+    - **Year-to-date**: pass only start_year and end_year with no month bounds.
+    - **Month-to-month or custom range**: pass start_year + start_month and/or
+      end_year + end_month to scope the analysis to specific months.
 
     Args:
-        years: A list of calendar years to analyze, e.g. [2025, 2026].
+        start_year:  First year of the analysis window (default: last calendar year).
+        start_month: First month (1–12) of the window (default: January, or current month for YTD).
+        end_year:    Last year of the analysis window (default: current year).
+        end_month:   Last month (1–12) of the window (default: current calendar month).
 
     Returns:
         dict: A summary of the anomalies detected and logged.
     """
+    now = datetime.now()
+    current_year = now.year
+    current_month = now.month
+    last_year = current_year - 1
+
+    # Apply defaults so every path has concrete values.
+    resolved_start_year  = start_year  if start_year  is not None else last_year
+    resolved_end_year    = end_year    if end_year    is not None else current_year
+    resolved_start_month = start_month if start_month is not None else 1
+    resolved_end_month   = end_month   if end_month   is not None else current_month
+
+    years_needed = list(range(resolved_start_year, resolved_end_year + 1))
+
+    # Human-readable description of the window being analysed.
+    start_label = f"{MONTH_NAMES[resolved_start_month - 1]} {resolved_start_year}"
+    end_label   = f"{MONTH_NAMES[resolved_end_month   - 1]} {resolved_end_year}"
+    range_label = (
+        f"{start_label} → {end_label}"
+        if start_label != end_label
+        else start_label
+    )
+
     sheets_service = get_sheets_service()
     drive_service = get_drive_service()
     gemini_client = get_gemini_client()
@@ -968,17 +1006,22 @@ def analyze_financial_data(years: list[int]) -> dict:
 
     system_prompt = (
         "You are a senior financial analyst AI. Your task is to analyse credit card spending data "
-        "and identify anomalies. You have two tools available:\n"
-        "1. fetch_historical_data(years): retrieves monthly balance data.\n"
+        "and identify anomalies. You have two tools:\n"
+        "1. fetch_historical_data(years): retrieves monthly balance data for the given years.\n"
         "2. log_insight_to_sheet(category, observation, severity): logs insights.\n\n"
-        "Perform the following analysis:\n"
-        f"a) Fetch data for years {years}.\n"
-        f"b) Compare month-by-month total balances between those years.\n"
-        "c) Identify spending spikes (>20% month-over-month or year-over-year increase).\n"
+        f"Analysis window: {range_label}\n"
+        f"Years to fetch: {years_needed}\n"
+        f"Months in scope: {MONTH_NAMES[resolved_start_month - 1]} through "
+        f"{MONTH_NAMES[resolved_end_month - 1]} (only within the boundary years; "
+        f"intermediate years use all 12 months).\n\n"
+        "Perform the following steps:\n"
+        f"a) Call fetch_historical_data with years={years_needed}.\n"
+        "b) Filter the returned data to only the months inside the analysis window.\n"
+        "c) Identify spending spikes (>20% month-over-month OR year-over-year increase).\n"
         "d) Identify debt creep (consistent upward trend across 3+ consecutive months).\n"
-        "e) Identify missing statements (months with no data when prior year had data).\n"
-        "f) Log ALL identified issues using log_insight_to_sheet. Be specific with amounts and percentages.\n"
-        "g) Log a 'General' summary insight when done.\n"
+        "e) Identify missing statements (months with no data when adjacent period had data).\n"
+        "f) Log ALL identified issues using log_insight_to_sheet — be specific with amounts and percentages.\n"
+        "g) Log a 'General' summary insight when done, mentioning the date range analysed.\n"
         "Use multiple tool calls as needed. Reason carefully before each log."
     )
 
@@ -1032,7 +1075,7 @@ def analyze_financial_data(years: list[int]) -> dict:
             fn_args = dict(fc.args) if fc.args else {}
 
             if fn_name == "fetch_historical_data":
-                years_arg = fn_args.get("years", years)
+                years_arg = fn_args.get("years", years_needed)
                 tool_result = fetch_historical_data_impl(
                     sheets_service, drive_service, folder_id, years_arg
                 )
@@ -1070,7 +1113,11 @@ def analyze_financial_data(years: list[int]) -> dict:
 
     return {
         "status": "success",
-        "message": f"Analysis complete for years {years}. Logged {len(logged_insights)} new insight(s).",
+        "message": (
+            f"Analysis complete for {range_label}. "
+            f"Logged {len(logged_insights)} new insight(s)."
+        ),
+        "range_analyzed": range_label,
         "logged_insights": logged_insights,
     }
 
