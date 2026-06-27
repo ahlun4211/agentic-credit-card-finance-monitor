@@ -457,10 +457,10 @@ class TestAppendRowToSheet:
         body = call_kwargs.kwargs["body"]
         row = body["values"][0]
 
-        assert row[0] == "Chase"
-        assert row[1] == "Sapphire Reserve"
-        assert row[2] == "4242"
-        assert row[3] == "2026-07-15"
+        assert row[0] == "2026-07-15"
+        assert row[1] == "Chase"
+        assert row[2] == "Sapphire Reserve"
+        assert row[3] == "4242"
         assert row[4] == pytest.approx(1234.56)
         # Column F: running total formula (first data row seeds from E)
         assert row[5].startswith("=")
@@ -492,7 +492,10 @@ class TestSortTabByDueDate:
     def test_sort_request_targets_row_2_plus(self):
         sheets = MagicMock()
         sheets.spreadsheets().batchUpdate().execute.return_value = {}
-        sort_tab_by_due_date(sheets, "ss-id", sheet_id=7)
+        sheets.spreadsheets().values().get().execute.return_value = {"values": [["2026-07-15"], ["2026-07-18"]]}
+        sheets.spreadsheets().values().update().execute.return_value = {}
+        
+        sort_tab_by_due_date(sheets, "ss-id", sheet_id=7, tab_name="July")
 
         call_kwargs = sheets.spreadsheets().batchUpdate.call_args
         body = call_kwargs.kwargs["body"]
@@ -500,13 +503,24 @@ class TestSortTabByDueDate:
 
         assert sort_range["range"]["startRowIndex"] == 1   # 0-indexed row 2
         assert sort_range["range"]["sheetId"] == 7
-        assert sort_range["sortSpecs"][0]["dimensionIndex"] == 3  # Column D
-        assert sort_range["sortSpecs"][0]["sortOrder"] == "ASCENDING"
+        
+        # Verify multi-key sorting specs
+        specs = sort_range["sortSpecs"]
+        assert len(specs) == 4
+        assert specs[0]["dimensionIndex"] == 0  # Column A — Due Date
+        assert specs[0]["sortOrder"] == "ASCENDING"
+        assert specs[1]["dimensionIndex"] == 1  # Column B — Company
+        assert specs[1]["sortOrder"] == "ASCENDING"
+        assert specs[2]["dimensionIndex"] == 2  # Column C — Card Name
+        assert specs[2]["sortOrder"] == "ASCENDING"
+        assert specs[3]["dimensionIndex"] == 3  # Column D — Last 4 Digits
+        assert specs[3]["sortOrder"] == "ASCENDING"
 
     def test_http_error_does_not_raise(self):
         sheets = MagicMock()
         sheets.spreadsheets().batchUpdate().execute.side_effect = _http_error(500)
-        sort_tab_by_due_date(sheets, "ss-id", sheet_id=0)
+        sheets.spreadsheets().values().get().execute.return_value = {}
+        sort_tab_by_due_date(sheets, "ss-id", sheet_id=0, tab_name="January")
 
 
 # ===========================================================================

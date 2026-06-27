@@ -51,7 +51,7 @@ MONTH_NAMES = [
 ]
 
 HEADER_ROW = [
-    "Company", "Card Name", "Last 4 Digits", "Due Date", "Balance ($)", "Running Total ($)", "Gmail Message-ID",
+    "Due Date", "Company", "Card Name", "Last 4 Digits", "Balance ($)", "Running Total ($)", "Gmail Message-ID",
 ]
 
 INSIGHTS_HEADER = [
@@ -698,11 +698,11 @@ def append_row_to_sheet(
             running_total_formula = f"=F{new_row_number - 1}+E{new_row_number}"
 
         row = [
-            record.company,
-            record.card_name,
-            record.last_four,
-            record.due_date,
-            record.balance,
+            record.due_date,        # Column A — Due Date
+            record.company,         # Column B — Company
+            record.card_name,       # Column C — Card Name
+            record.last_four,       # Column D — Last 4 Digits
+            record.balance,         # Column E — Balance ($)
             running_total_formula,  # Column F — Running Total ($)
             message_id,             # Column G — Gmail Message-ID
         ]
@@ -722,8 +722,11 @@ def sort_tab_by_due_date(
     sheets_service,
     spreadsheet_id: str,
     sheet_id: int,
+    tab_name: str,
 ) -> None:
-    """Sort rows 2+ of the sheet by Due Date (column D, index 3) ascending."""
+    """Sort rows 2+ of the sheet by Due Date, Company, Card Name, Last 4 Digits ascending,
+    then re-applies the correct Running Total formulas sequentially.
+    """
     sort_request = {
         "sortRange": {
             "range": {
@@ -734,9 +737,21 @@ def sort_tab_by_due_date(
             },
             "sortSpecs": [
                 {
-                    "dimensionIndex": 3,
+                    "dimensionIndex": 0,  # Due Date
                     "sortOrder": "ASCENDING",
-                }
+                },
+                {
+                    "dimensionIndex": 1,  # Company
+                    "sortOrder": "ASCENDING",
+                },
+                {
+                    "dimensionIndex": 2,  # Card Name
+                    "sortOrder": "ASCENDING",
+                },
+                {
+                    "dimensionIndex": 3,  # Last 4 Digits
+                    "sortOrder": "ASCENDING",
+                },
             ],
         }
     }
@@ -745,9 +760,39 @@ def sort_tab_by_due_date(
             spreadsheetId=spreadsheet_id,
             body={"requests": [sort_request]},
         ).execute()
-        print("[SHEETS] Tab sorted by Due Date.")
+        print(f"[SHEETS] Tab '{tab_name}' sorted by due date, company, card name, and last 4.")
     except HttpError as exc:
-        print(f"[SHEETS] Sort failed: {exc}")
+        print(f"[SHEETS] Sort failed for '{tab_name}': {exc}")
+
+    # Re-apply running total formulas in column F to ensure they are correct after sorting.
+    try:
+        result = (
+            sheets_service.spreadsheets()
+            .values()
+            .get(
+                spreadsheetId=spreadsheet_id,
+                range=f"'{tab_name}'!A2:A",
+            )
+            .execute()
+        )
+        num_rows = len(result.get("values", []))
+        if num_rows > 0:
+            formulas = []
+            for i in range(2, 2 + num_rows):
+                if i == 2:
+                    formulas.append([f"=E2"])
+                else:
+                    formulas.append([f"=F{i-1}+E{i}"])
+            
+            sheets_service.spreadsheets().values().update(
+                spreadsheetId=spreadsheet_id,
+                range=f"'{tab_name}'!F2:F{1 + num_rows}",
+                valueInputOption="USER_ENTERED",
+                body={"values": formulas},
+            ).execute()
+            print(f"[SHEETS] Running total formulas re-applied to '{tab_name}' F2:F{1 + num_rows}.")
+    except Exception as exc:
+        print(f"[SHEETS] Could not re-apply running total formulas to '{tab_name}': {exc}")
 
 
 def setup_insights_tab(
@@ -876,7 +921,7 @@ async def process_new_statements() -> dict:
 
         append_row_to_sheet(sheets_service, spreadsheet_id, month_tab, record, msg_id)
         new_rows += 1
-        sort_tab_by_due_date(sheets_service, spreadsheet_id, tab_sheet_id)
+        sort_tab_by_due_date(sheets_service, spreadsheet_id, tab_sheet_id, month_tab)
         processed_internal_ids.append(internal_id)
 
     # Mark every fetched email as read so it won't be picked up on the next run.
