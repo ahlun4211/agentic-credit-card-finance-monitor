@@ -58,6 +58,19 @@ Because this app accesses private Gmail data, you must generate a Desktop OAuth 
 4. Click the **Download JSON** button on the resulting pop-up.
 5. Rename the downloaded file to `credentials.json` and place it in the root directory of this project.
 
+> **⚠️ Required: Add yourself as a Test User**
+>
+> While your app's OAuth consent screen is in **Testing** mode (the default for new projects), Google will block sign-in for any Google account that hasn't been explicitly allowlisted — even your own.
+>
+> 1. Go to **APIs & Services > [Google Auth Platform](https://console.cloud.google.com/auth/audience)** in the Cloud Console.
+> 2. Click the **Audience** tab (sometimes labelled **Test Users**).
+> 3. Under **Test users**, click **+ ADD USERS**.
+> 4. Enter the Gmail address you will use to authenticate and click **Save**.
+> 5. Wait **1–2 minutes** for the change to propagate before running the agent for the first time.
+>
+> If you skip this step you will see an **"Access blocked"** error in the browser OAuth flow.
+
+
 ### 3. Testing with Live Data (Gmail Setup)
 
 *(Note: If you prefer to evaluate the agent using pre-configured mock data instead of your real inbox, you can skip this step and proceed directly to **Step 4: Staging the Environment**).*
