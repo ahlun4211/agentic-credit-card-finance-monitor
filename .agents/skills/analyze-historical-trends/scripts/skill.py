@@ -73,7 +73,7 @@ def fetch_historical_data_impl(
                     .values()
                     .get(
                         spreadsheetId=ss_id,
-                        range=f"'{month}'!E3:E",
+                        range=f"'{month}'!E2:E",
                     )
                     .execute()
                 )

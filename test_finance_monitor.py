@@ -467,13 +467,13 @@ class TestAppendRowToSheet:
         # Column G: Gmail Message-ID
         assert row[6] == "<msg-abc@test>"
 
-    def test_appends_to_row_3(self):
+    def test_appends_to_row_2(self):
         sheets = MagicMock()
         sheets.spreadsheets().values().append().execute.return_value = {}
         append_row_to_sheet(sheets, "ss-id", "July", _make_record(), "msg-1")
 
         call_kwargs = sheets.spreadsheets().values().append.call_args
-        assert call_kwargs.kwargs["range"] == "'July'!A3"
+        assert call_kwargs.kwargs["range"] == "'July'!A2"
         assert call_kwargs.kwargs["insertDataOption"] == "INSERT_ROWS"
 
     def test_http_error_does_not_raise(self):
@@ -489,7 +489,7 @@ class TestAppendRowToSheet:
 
 class TestSortTabByDueDate:
 
-    def test_sort_request_targets_row_3_plus(self):
+    def test_sort_request_targets_row_2_plus(self):
         sheets = MagicMock()
         sheets.spreadsheets().batchUpdate().execute.return_value = {}
         sort_tab_by_due_date(sheets, "ss-id", sheet_id=7)
@@ -498,7 +498,7 @@ class TestSortTabByDueDate:
         body = call_kwargs.kwargs["body"]
         sort_range = body["requests"][0]["sortRange"]
 
-        assert sort_range["range"]["startRowIndex"] == 2   # 0-indexed row 3
+        assert sort_range["range"]["startRowIndex"] == 1   # 0-indexed row 2
         assert sort_range["range"]["sheetId"] == 7
         assert sort_range["sortSpecs"][0]["dimensionIndex"] == 3  # Column D
         assert sort_range["sortSpecs"][0]["sortOrder"] == "ASCENDING"
@@ -891,10 +891,11 @@ class TestSetupFrozenHeader:
             spreadsheetId="ss-id",
             range="'January'!A1",
             valueInputOption="USER_ENTERED",
-            body={"values": [HEADER_ROW, ["", "", "", "", "", "=IF(E3<>\"\",E3,\"\")", ""]]},
+            body={"values": [HEADER_ROW]},
         )
 
-    def test_sum_formula_placed_in_f2(self):
+    def test_header_only_one_row_written(self):
+        """Verify that only the header row is written (no summary row)."""
         sheets = MagicMock()
         sheets.spreadsheets().values().get().execute.return_value = {}
         sheets.spreadsheets().values().update().execute.return_value = {}
@@ -904,10 +905,9 @@ class TestSetupFrozenHeader:
 
         call_kwargs = sheets.spreadsheets().values().update.call_args
         body = call_kwargs.kwargs["body"]
-        row2 = body["values"][1]
-        assert "=IF(E3<>\"\",E3,\"\")" in row2
+        assert len(body["values"]) == 1  # Only the header row, no summary row
 
-    def test_frozen_row_count_set_to_2(self):
+    def test_frozen_row_count_set_to_1(self):
         sheets = MagicMock()
         sheets.spreadsheets().values().get().execute.return_value = {}
         sheets.spreadsheets().values().update().execute.return_value = {}
@@ -918,7 +918,7 @@ class TestSetupFrozenHeader:
         call_kwargs = sheets.spreadsheets().batchUpdate.call_args
         body = call_kwargs.kwargs["body"]
         freeze_request = body["requests"][0]["updateSheetProperties"]
-        assert freeze_request["properties"]["gridProperties"]["frozenRowCount"] == 2
+        assert freeze_request["properties"]["gridProperties"]["frozenRowCount"] == 1
         assert freeze_request["properties"]["gridProperties"]["frozenColumnCount"] == 4
 
 

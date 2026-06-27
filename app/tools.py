@@ -560,10 +560,7 @@ def setup_frozen_header(
             spreadsheetId=spreadsheet_id,
             range=f"'{tab_name}'!A1",
             valueInputOption="USER_ENTERED",
-            # Row 1: column headers. Row 2 (frozen summary): F2 seeds the running
-            # total with the first data row's balance; G2 is left blank since it
-            # holds a Message-ID only for real data rows (row 3+).
-            body={"values": [headers, ["", "", "", "", "", "=IF(E3<>\"\",E3,\"\")", ""]]},
+            body={"values": [headers]},
         ).execute()
     except HttpError as exc:
         print(f"[SHEETS] Header write failed for '{tab_name}': {exc}")
@@ -575,7 +572,7 @@ def setup_frozen_header(
                 "properties": {
                     "sheetId": sheet_id,
                     "gridProperties": {
-                        "frozenRowCount": 2,
+                        "frozenRowCount": 1,
                         "frozenColumnCount": 4,
                     },
                 },
@@ -605,7 +602,7 @@ def setup_frozen_header(
                     "sheetId": sheet_id,
                     "range": {
                         "sheetId": sheet_id,
-                        "startRowIndex": 2,
+                        "startRowIndex": 1,
                         "endRowIndex": 1000,
                         "startColumnIndex": 0,
                         "endColumnIndex": len(headers),
@@ -638,14 +635,17 @@ def get_existing_message_ids(
     spreadsheet_id: str,
     tab_name: str,
 ) -> set[str]:
-    """Fetch all Gmail Message-IDs already stored in column G (index 6)."""
+    """Fetch all Gmail Message-IDs already stored in column G (index 6).
+
+    Data rows start at row 2 (row 1 is the header).
+    """
     try:
         result = (
             sheets_service.spreadsheets()
             .values()
             .get(
                 spreadsheetId=spreadsheet_id,
-                range=f"'{tab_name}'!G3:G",
+                range=f"'{tab_name}'!G2:G",
             )
             .execute()
         )
@@ -666,7 +666,7 @@ def append_row_to_sheet(
     record: StatementRecord,
     message_id: str,
 ) -> None:
-    """Append a single statement row starting from Row 3.
+    """Append a single statement row starting from Row 2.
 
     Column layout:
       A=Company  B=Card Name  C=Last 4  D=Due Date  E=Balance ($)
@@ -683,14 +683,14 @@ def append_row_to_sheet(
             .values()
             .get(
                 spreadsheetId=spreadsheet_id,
-                range=f"'{tab_name}'!A3:A",
+                range=f"'{tab_name}'!A2:A",
             )
             .execute()
         )
-        # Row index of the new row (1-based, row 1 = header, row 2 = summary).
-        new_row_number = 3 + len(existing.get("values", []))
+        # Row index of the new row (1-based, row 1 = header).
+        new_row_number = 2 + len(existing.get("values", []))
 
-        if new_row_number == 3:
+        if new_row_number == 2:
             # First data row: running total equals the balance in the same row.
             running_total_formula = f"=E{new_row_number}"
         else:
@@ -708,7 +708,7 @@ def append_row_to_sheet(
         ]
         sheets_service.spreadsheets().values().append(
             spreadsheetId=spreadsheet_id,
-            range=f"'{tab_name}'!A3",
+            range=f"'{tab_name}'!A2",
             valueInputOption="USER_ENTERED",
             insertDataOption="INSERT_ROWS",
             body={"values": [row]},
@@ -723,12 +723,12 @@ def sort_tab_by_due_date(
     spreadsheet_id: str,
     sheet_id: int,
 ) -> None:
-    """Sort rows 3+ of the sheet by Due Date (column D, index 3) ascending."""
+    """Sort rows 2+ of the sheet by Due Date (column D, index 3) ascending."""
     sort_request = {
         "sortRange": {
             "range": {
                 "sheetId": sheet_id,
-                "startRowIndex": 2,
+                "startRowIndex": 1,
                 "startColumnIndex": 0,
                 "endColumnIndex": len(HEADER_ROW),
             },
@@ -1153,7 +1153,7 @@ def get_spreadsheet_summary() -> dict:
 
         result = sheets_service.spreadsheets().values().get(
             spreadsheetId=spreadsheet_id,
-            range=f"'{current_month}'!A3:E",
+            range=f"'{current_month}'!A2:E",
         ).execute()
 
         rows = result.get("values", [])
