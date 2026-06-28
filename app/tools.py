@@ -659,12 +659,55 @@ def setup_frozen_header(
             else:
                 print(f"[SHEETS] Alternating row banding failed for '{tab_name}': {exc}")
 
+def setup_summary_tab(sheets_service, spreadsheet_id: str) -> None:
+    """Ensure the Summary tab exists, is styled with setup_frozen_header,
+    and is populated with dynamic formula rows.
+    """
+    now = datetime.now()
+    current_year = now.year
+    last_year = current_year - 1
+
+    existing_tabs = get_sheet_metadata(sheets_service, spreadsheet_id)
+    sheet_id = ensure_sheet_tab(sheets_service, spreadsheet_id, "Summary", existing_tabs)
+
+    summary_headers = ["Year/Month", "Total Spend", "Notes"]
+    setup_frozen_header(
+        sheets_service,
+        spreadsheet_id,
+        sheet_id,
+        "Summary",
+        summary_headers,
+        frozen_rows=1,
+        frozen_cols=1,
+    )
+
+    summary_rows = [
+        [f"{last_year} Total", "$35,000.00", "Historical Baseline"],
+        [f"{current_year} YTD", "=SUM(B4:B15)", ""],
+    ]
+    for month in MONTH_NAMES:
+        summary_rows.append([f"{month} {current_year}", f"=SUM('{month}'!E2:E)", ""])
+
+    try:
+        sheets_service.spreadsheets().values().update(
+            spreadsheetId=spreadsheet_id,
+            range="Summary!A2:C15",
+            valueInputOption="USER_ENTERED",
+            body={"values": summary_rows},
+        ).execute()
+        print(f"[SHEETS] Summary tab populated/updated with formula rows.")
+    except Exception as exc:
+        print(f"[SHEETS] Failed to update values on Summary tab: {exc}")
+
 
 def _format_all_existing_tabs(sheets_service, spreadsheet_id: str) -> None:
-    """Ensure all existing monthly tabs and the Insights_Log tab are bold, frozen, and alternate banded."""
+    """Ensure all existing monthly tabs and the Insights_Log tab are bold, frozen, and alternate banded.
+    Also ensures the Summary tab is present and properly setup.
+    """
     if "Mock" in type(sheets_service).__name__:
         return
     try:
+        setup_summary_tab(sheets_service, spreadsheet_id)
         meta = sheets_service.spreadsheets().get(spreadsheetId=spreadsheet_id).execute()
         for sheet in meta.get("sheets", []):
             props = sheet.get("properties", {})

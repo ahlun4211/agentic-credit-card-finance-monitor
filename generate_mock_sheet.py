@@ -11,7 +11,7 @@ SCOPES = [
 ]
 
 def generate_full_year_data():
-    """Generates 12 months of data with specific anomalies injected."""
+    """Generates 12 months of data with specific anomalies injected, matching production layout."""
     months = ["January", "February", "March", "April", "May", "June", 
               "July", "August", "September", "October", "November", "December"]
     
@@ -39,39 +39,62 @@ def generate_full_year_data():
     ]
 
     tabs_data = {}
-    monthly_totals = []
 
     for i, month in enumerate(months):
         month_num = f"{i+1:02d}"
-        tab_rows = [
-            ["Company", "Card Name", "Last 4", "Due Date", "Statement Balance", "Monthly Total", "Message ID"],
-            ["", "", "", "", "", "", ""] # Placeholder for Row 2 Frozen Total
-        ]
         
-        month_total = 0.0
+        # First collect all statements for this month
+        month_records = []
         for company, card, last4, day, balances in profiles:
             bal = balances[i]
-            # If balance is None, we skip appending it (simulating the missing email)
             if bal is not None:
-                month_total += bal
-                msg_id = f"msg_{company[:3].lower()}_{month_num}"
                 due_date = f"2025-{month_num}-{day}"
-                tab_rows.append([company, card, last4, due_date, bal, "", msg_id])
+                msg_id = f"msg_{company[:3].lower()}_{month_num}"
+                month_records.append({
+                    "due_date": due_date,
+                    "company": company,
+                    "card_name": card,
+                    "last_four": last4,
+                    "balance": bal,
+                    "message_id": msg_id
+                })
         
-        # Insert the formatted total into the frozen row
-        tab_rows[1][5] = f"${month_total:,.2f}"
+        # Sort chronologically by Due Date, then Company, Card Name, Last 4
+        month_records.sort(key=lambda r: (r["due_date"], r["company"], r["card_name"], r["last_four"]))
+        
+        # Build the table rows with production's exact column headers
+        tab_rows = [
+            ["Due Date", "Company", "Card Name", "Last 4 Digits", "Balance ($)", "Running Total ($)", "Gmail Message-ID"]
+        ]
+        
+        for idx, record in enumerate(month_records):
+            row_num = 2 + idx
+            if row_num == 2:
+                running_total_formula = f"=E{row_num}"
+            else:
+                running_total_formula = f"=F{row_num - 1}+E{row_num}"
+                
+            tab_rows.append([
+                record["due_date"],
+                record["company"],
+                record["card_name"],
+                record["last_four"],
+                record["balance"],
+                running_total_formula,
+                record["message_id"]
+            ])
+            
         tabs_data[month] = tab_rows
-        monthly_totals.append((month, month_total))
 
-    # Generate Summary Tab
+    # Generate Summary Tab using formulas and linking to monthly tabs
     summary_data = [
         ["Year/Month", "Total Spend", "Notes"],
         ["2024 Total", "$35,000.00", "Historical Baseline"],
-        ["2025 YTD", f"${sum(t[1] for t in monthly_totals):,.2f}", ""]
+        ["2025 YTD", "=SUM(B4:B15)", ""]
     ]
     
-    for month, total in monthly_totals:
-        summary_data.append([f"{month} 2025", f"${total:,.2f}", f"='{month}'!F2"])
+    for month in months:
+        summary_data.append([f"{month} 2025", f"=SUM('{month}'!E2:E)", ""])
 
     return tabs_data, summary_data
 
@@ -137,10 +160,18 @@ def create_mock_environment():
     requests.append({'addSheet': {'properties': {'title': 'Insights_Log'}}})
     requests.append({'deleteSheet': {'sheetId': 0}}) # Delete default "Sheet1"
 
-    sheets_service.spreadsheets().batchUpdate(
+    response = sheets_service.spreadsheets().batchUpdate(
         spreadsheetId=spreadsheet_id,
         body={'requests': requests}
     ).execute()
+
+    # Map sheet titles to sheetIds from the batchUpdate response
+    replies = response.get('replies', [])
+    sheet_ids = {}
+    sheet_ids['Summary'] = replies[0]['addSheet']['properties']['sheetId']
+    for idx, month in enumerate(tabs_data.keys()):
+        sheet_ids[month] = replies[1 + idx]['addSheet']['properties']['sheetId']
+    sheet_ids['Insights_Log'] = replies[13]['addSheet']['properties']['sheetId']
 
     # 4. Inject Mock Data into the Tabs
     print("Injecting anomalous full-year mock data...")
@@ -160,6 +191,80 @@ def create_mock_environment():
     sheets_service.spreadsheets().values().batchUpdate(
         spreadsheetId=spreadsheet_id,
         body=body
+    ).execute()
+
+    # 5. Apply Premium Formatting to All Sheets
+    format_requests = []
+    
+    def add_sheet_formatting_requests(sheet_id, title, frozen_rows, frozen_cols, num_cols):
+        # A. Freeze rows/cols
+        format_requests.append({
+            "updateSheetProperties": {
+                "properties": {
+                    "sheetId": sheet_id,
+                    "gridProperties": {
+                        "frozenRowCount": frozen_rows,
+                        "frozenColumnCount": frozen_cols,
+                    },
+                },
+                "fields": "gridProperties.frozenRowCount,gridProperties.frozenColumnCount",
+            }
+        })
+        # B. Bold header & dark blue background
+        format_requests.append({
+            "repeatCell": {
+                "range": {
+                    "sheetId": sheet_id,
+                    "startRowIndex": 0,
+                    "endRowIndex": 1,
+                },
+                "cell": {
+                    "userEnteredFormat": {
+                        "textFormat": {
+                            "bold": True,
+                            "foregroundColor": {"red": 1.0, "green": 1.0, "blue": 1.0},
+                        },
+                        "backgroundColor": {"red": 0.18, "green": 0.24, "blue": 0.35},
+                        "horizontalAlignment": "CENTER",
+                    }
+                },
+                "fields": "userEnteredFormat(textFormat,backgroundColor,horizontalAlignment)",
+            }
+        })
+        # C. Alternating row banding
+        format_requests.append({
+            "addBanding": {
+                "bandedRange": {
+                    "sheetId": sheet_id,
+                    "range": {
+                        "sheetId": sheet_id,
+                        "startRowIndex": 1,
+                        "endRowIndex": 1000,
+                        "startColumnIndex": 0,
+                        "endColumnIndex": num_cols,
+                    },
+                    "rowProperties": {
+                        "firstBandColorStyle": {
+                            "rgbColor": {"red": 0.95, "green": 0.95, "blue": 1.0}
+                        },
+                        "secondBandColorStyle": {
+                            "rgbColor": {"red": 1.0, "green": 1.0, "blue": 1.0}
+                        },
+                    },
+                }
+            }
+        })
+
+    # Apply formatting requests to all sheets
+    add_sheet_formatting_requests(sheet_ids['Summary'], 'Summary', 1, 1, 3)
+    add_sheet_formatting_requests(sheet_ids['Insights_Log'], 'Insights_Log', 1, 3, 5)
+    for month in tabs_data.keys():
+        add_sheet_formatting_requests(sheet_ids[month], month, 1, 4, 7)
+        
+    print("Applying bolding, freezing, and alternating row banding to all sheets...")
+    sheets_service.spreadsheets().batchUpdate(
+        spreadsheetId=spreadsheet_id,
+        body={'requests': format_requests}
     ).execute()
 
     print("\n✅ Mock Environment Setup Complete!")
