@@ -341,6 +341,7 @@ def _fetch_emails_direct(gmail_service) -> list[dict]:
 
     except HttpError as exc:
         print(f"[GMAIL] List messages failed: {exc}")
+        raise exc
 
     print(f"[GMAIL] Fetched {len(emails)} emails via direct API.")
     return emails
@@ -963,7 +964,20 @@ async def process_new_statements() -> dict:
     _format_all_existing_tabs(sheets_service, spreadsheet_id)
     existing_tabs = get_sheet_metadata(sheets_service, spreadsheet_id)
 
-    emails = await fetch_emails_via_mcp(gmail_service, creds)
+    try:
+        emails = await fetch_emails_via_mcp(gmail_service, creds)
+    except Exception as exc:
+        print(f"[GMAIL] Failed to fetch emails: {exc}")
+        return {
+            "status": "error",
+            "processed_count": 0,
+            "message": (
+                f"Failed to fetch emails: {exc}. This typically occurs when the application lacks required "
+                "Gmail API permissions (e.g. read/modify scope 'https://www.googleapis.com/auth/gmail.modify'). "
+                "Please verify that the correct OAuth scopes are authorized for your credentials."
+            ),
+        }
+
     if not emails:
         return {
             "status": "success",
