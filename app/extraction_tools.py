@@ -27,7 +27,9 @@ from google import genai
 from google.genai import types as genai_types
 from pydantic import BaseModel, Field, field_validator
 
-from .gcp_services import GEMINI_MODEL
+from . import config
+
+GEMINI_MODEL = config.GEMINI_MODEL
 
 
 class StatementRecord(BaseModel):

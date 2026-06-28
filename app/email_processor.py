@@ -26,8 +26,7 @@ from googleapiclient.errors import HttpError
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
-GMAIL_QUERY = "label:Project-Statements is:unread"
-GMAIL_MCP_URL = "https://gmailmcp.googleapis.com/mcp/v1"
+from . import config
 
 
 def decode_email_body(payload: dict) -> str:
@@ -73,7 +72,7 @@ async def fetch_emails_via_mcp(gmail_service, creds: Credentials) -> list[dict]:
 
     try:
         async with streamablehttp_client(
-            url=GMAIL_MCP_URL,
+            url=config.GMAIL_MCP_URL,
             headers=auth_headers,
         ) as (read, write, _):
             async with ClientSession(read, write) as session:
@@ -81,7 +80,7 @@ async def fetch_emails_via_mcp(gmail_service, creds: Credentials) -> list[dict]:
 
                 list_result = await session.call_tool(
                     "search_emails",
-                    {"query": GMAIL_QUERY, "maxResults": 50},
+                    {"query": config.GMAIL_QUERY, "maxResults": 50},
                 )
                 raw_messages = (
                     list_result.content if hasattr(list_result, "content") else []
@@ -139,7 +138,7 @@ def _fetch_emails_direct(gmail_service) -> list[dict]:
         response = (
             gmail_service.users()
             .messages()
-            .list(userId="me", q=GMAIL_QUERY, maxResults=50)
+            .list(userId="me", q=config.GMAIL_QUERY, maxResults=50)
             .execute()
         )
         messages = response.get("messages", [])

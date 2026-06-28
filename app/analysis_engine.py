@@ -21,23 +21,16 @@ from __future__ import annotations
 import importlib.util
 import time
 from datetime import datetime
-from pathlib import Path
 
 from google.genai import types as genai_types
 
-from .gcp_services import (
-    GEMINI_MODEL,
-)
-from .spreadsheet_tools import (
-    FOLDER_NAME,
-    INSIGHTS_TAB,
-    MONTH_NAMES,
-)
+from . import config
 
-# ---------------------------------------------------------------------------
-# Agent Skills Loader
-# ---------------------------------------------------------------------------
-SKILLS_BASE_DIR = Path(__file__).parent.parent / ".agents" / "skills"
+GEMINI_MODEL = config.GEMINI_MODEL
+FOLDER_NAME = config.FOLDER_NAME
+INSIGHTS_TAB = config.INSIGHTS_TAB
+MONTH_NAMES = config.MONTH_NAMES
+SKILLS_BASE_DIR = config.SKILLS_BASE_DIR
 
 
 def _load_skill_module(skill_name: str):

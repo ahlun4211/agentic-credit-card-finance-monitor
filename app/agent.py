@@ -12,33 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import os
 from datetime import datetime
 
-import google.auth
 from google.adk.agents import Agent
 from google.adk.apps import App
 from google.adk.models import Gemini
 from google.genai import types
 
-from . import tools
+from . import config, tools
 
-# Determine whether to use Vertex AI or Gemini API (AI Studio)
-api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-
-if not api_key:
-    try:
-        _, project_id = google.auth.default()
-        os.environ["GOOGLE_CLOUD_PROJECT"] = project_id
-        os.environ["GOOGLE_CLOUD_LOCATION"] = "global"
-        os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "True"
-    except Exception:
-        os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "False"
-else:
-    os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "False"
-    if "GEMINI_API_KEY" in os.environ and "GOOGLE_API_KEY" not in os.environ:
-        os.environ["GOOGLE_API_KEY"] = os.environ["GEMINI_API_KEY"]
-
+# Initialize GCP and Gemini API routing environment
+config.init_gcp_environment()
 
 # Retrieve current date/time to make the agent context-aware of the present
 _now = datetime.now()
@@ -50,7 +34,7 @@ current_time_str = _now.strftime("%Y-%m-%d %H:%M:%S")
 root_agent = Agent(
     name="finance_monitor",
     model=Gemini(
-        model="gemini-2.5-flash",
+        model=config.GEMINI_MODEL,
         retry_options=types.HttpRetryOptions(attempts=3),
     ),
     instruction=f"""You are a personal credit card finance monitor.

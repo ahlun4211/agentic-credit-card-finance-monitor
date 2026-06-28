@@ -18,7 +18,6 @@ GCP and Gemini API services and authorization module.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from google import genai
@@ -27,15 +26,7 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 
-SCOPES = [
-    "https://www.googleapis.com/auth/gmail.modify",
-    "https://www.googleapis.com/auth/spreadsheets",
-    "https://www.googleapis.com/auth/drive.file",
-]
-
-CREDENTIALS_FILE = "credentials.json"
-TOKEN_FILE = "token.json"
-GEMINI_MODEL = "gemini-2.5-flash"
+from . import config
 
 # Lazy-initialized service clients
 _creds = None
@@ -52,8 +43,8 @@ def get_credentials() -> Credentials:
         return _creds
 
     creds: Credentials | None = None
-    if Path(TOKEN_FILE).exists():
-        creds = Credentials.from_authorized_user_file(TOKEN_FILE, SCOPES)
+    if Path(config.TOKEN_FILE).exists():
+        creds = Credentials.from_authorized_user_file(config.TOKEN_FILE, config.SCOPES)
 
     has_modify_scope = False
     if creds and creds.scopes:
@@ -76,16 +67,18 @@ def get_credentials() -> Credentials:
             creds = None
 
         if not creds:
-            if not Path(CREDENTIALS_FILE).exists():
+            if not Path(config.CREDENTIALS_FILE).exists():
                 raise FileNotFoundError(
-                    f"'{CREDENTIALS_FILE}' not found. Download it from Google Cloud Console "
+                    f"'{config.CREDENTIALS_FILE}' not found. Download it from Google Cloud Console "
                     "(OAuth 2.0 Desktop client) and place it in the working directory."
                 )
-            flow = InstalledAppFlow.from_client_secrets_file(CREDENTIALS_FILE, SCOPES)
+            flow = InstalledAppFlow.from_client_secrets_file(
+                config.CREDENTIALS_FILE, config.SCOPES
+            )
             creds = flow.run_local_server(port=0)
 
-        Path(TOKEN_FILE).write_text(creds.to_json())
-        print("[AUTH] Token saved to", TOKEN_FILE)
+        Path(config.TOKEN_FILE).write_text(creds.to_json())
+        print("[AUTH] Token saved to", config.TOKEN_FILE)
 
     _creds = creds
     return creds
@@ -119,6 +112,6 @@ def get_gemini_client():
     """Return a lazy-initialized Gemini API client."""
     global _gemini_client
     if _gemini_client is None:
-        api_key = os.environ.get("GEMINI_API_KEY", "")
+        api_key = config.get_gemini_api_key() or ""
         _gemini_client = genai.Client(api_key=api_key)
     return _gemini_client

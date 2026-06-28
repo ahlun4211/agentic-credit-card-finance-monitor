@@ -12,41 +12,13 @@ from googleapiclient.errors import HttpError
 # ---------------------------------------------------------------------------
 # Constants & Configuration
 # ---------------------------------------------------------------------------
-FOLDER_NAME = "Agentic Credit Card Finance Monitor"
-INSIGHTS_TAB = "Insights_Log"
+from . import config
 
-MONTH_NAMES = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-]
-
-HEADER_ROW = [
-    "Due Date",
-    "Company",
-    "Card Name",
-    "Last 4 Digits",
-    "Balance ($)",
-    "Running Total ($)",
-    "Gmail Message-ID",
-]
-
-INSIGHTS_HEADER = [
-    "Timestamp",
-    "Time Period Compared",
-    "Category",
-    "Observation",
-    "Severity",
-]
+FOLDER_NAME = config.FOLDER_NAME
+INSIGHTS_TAB = config.INSIGHTS_TAB
+MONTH_NAMES = config.MONTH_NAMES
+HEADER_ROW = config.HEADER_ROW
+INSIGHTS_HEADER = config.INSIGHTS_HEADER
 
 # ---------------------------------------------------------------------------
 # Google Drive & Sheets Helper Functions

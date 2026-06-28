@@ -21,12 +21,21 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from . import config
+
 # 4. Import Analysis Engine
 from .analysis_engine import (
     _get_existing_insights,
     analyze_financial_data,
     fetch_historical_data_impl,
     log_insight_to_sheet_impl,
+)
+
+# 1. Import GCP authorization & services
+from .config import (
+    CREDENTIALS_FILE,
+    SCOPES,
+    TOKEN_FILE,
 )
 
 # 2. Import Email Processor functions
@@ -41,12 +50,7 @@ from .extraction_tools import (
     StatementRecord,
     extract_statement_with_gemini,
 )
-
-# 1. Import GCP authorization & services
 from .gcp_services import (
-    CREDENTIALS_FILE,
-    SCOPES,
-    TOKEN_FILE,
     get_credentials,
     get_drive_service,
     get_gemini_client,
@@ -76,7 +80,7 @@ from .spreadsheet_tools import (
 # Constants for backward-compatible naming & script access
 CURRENT_YEAR = datetime.now().year
 SHEET_NAME = f"Monthly_Finances_{CURRENT_YEAR}"
-GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_MODEL = config.GEMINI_MODEL
 
 # Define __all__ to explicitly declare public API and prevent Ruff F401 (unused import) removals
 __all__ = [
