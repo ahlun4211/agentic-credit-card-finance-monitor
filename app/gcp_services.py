@@ -77,8 +77,13 @@ def get_credentials() -> Credentials:
             )
             creds = flow.run_local_server(port=0)
 
-        Path(config.TOKEN_FILE).write_text(creds.to_json())
-        print("[AUTH] Token saved to", config.TOKEN_FILE)
+        try:
+            Path(config.TOKEN_FILE).write_text(creds.to_json())
+            print("[AUTH] Token saved to", config.TOKEN_FILE)
+        except (OSError, PermissionError) as err:
+            print(f"[AUTH] Warning: Could not write refreshed token to {config.TOKEN_FILE} ({err}). "
+                  "This is expected and fully supported in read-only runtimes like GCP Cloud Run. "
+                  "The agent will continue running using the refreshed in-memory credentials.")
 
     _creds = creds
     return creds
@@ -112,6 +117,10 @@ def get_gemini_client():
     """Return a lazy-initialized Gemini API client."""
     global _gemini_client
     if _gemini_client is None:
-        api_key = config.get_gemini_api_key() or ""
-        _gemini_client = genai.Client(api_key=api_key)
+        api_key = config.get_gemini_api_key()
+        if api_key:
+            _gemini_client = genai.Client(api_key=api_key)
+        else:
+            # Let the SDK dynamically discover Application Default Credentials for Vertex AI on GCP
+            _gemini_client = genai.Client()
     return _gemini_client

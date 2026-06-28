@@ -79,3 +79,55 @@ app = App(
     root_agent=root_agent,
     name="app",
 )
+
+if __name__ == "__main__":
+    import sys
+    from google.adk.agents.run_config import RunConfig, StreamingMode
+    from google.adk.runners import Runner
+    from google.adk.sessions import InMemorySessionService
+    from google.genai import types
+
+    print("=============================================================")
+    print("🚀 STARTING DAILY AUTOMATED CREDIT CARD FINANCE SCAN")
+    print("=============================================================")
+
+    try:
+        session_service = InMemorySessionService()
+        session = session_service.create_session_sync(
+            user_id="daily_cron_user", app_name="finance_monitor"
+        )
+        runner = Runner(
+            agent=root_agent, session_service=session_service, app_name="finance_monitor"
+        )
+
+        prompts = [
+            "Read my unread statement emails",
+            "Analyze my credit card spending"
+        ]
+
+        for prompt in prompts:
+            print(f"\n[CRON] Prompting Agent: '{prompt}'")
+            message = types.Content(role="user", parts=[types.Part.from_text(text=prompt)])
+            events = runner.run(
+                new_message=message,
+                user_id="daily_cron_user",
+                session_id=session.id,
+                run_config=RunConfig(streaming_mode=StreamingMode.SSE),
+            )
+            for event in events:
+                if event.content and event.content.parts:
+                    for part in event.content.parts:
+                        if getattr(part, "text", None):
+                            print(part.text, end="", flush=True)
+                        if getattr(part, "function_calls", None):
+                            for fn in part.function_calls:
+                                print(f"\n🔧 [Tool Call] {fn.name}({fn.args})")
+                        elif getattr(part, "function_call", None):
+                            fn = part.function_call
+                            print(f"\n🔧 [Tool Call] {fn.name}({fn.args})")
+            print("\n-----------------------------")
+
+        print("✅ Daily Automated Scan Completed successfully.")
+    except Exception as e:
+        print(f"❌ Error during daily automated scan: {e}", file=sys.stderr)
+        sys.exit(1)
