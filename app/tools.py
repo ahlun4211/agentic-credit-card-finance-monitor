@@ -1,458 +1,66 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """
-Tools module for the Credit Card Finance Monitor ADK agent.
-Contains helper functions and compound tools for processing emails and analyzing financial data.
+Tools gateway module for the Credit Card Finance Monitor ADK agent.
+Acts as a clean controller and re-exports modules for perfect backward compatibility.
 """
 
 from __future__ import annotations
 
-import base64
-import importlib.util
-import json
-import os
-import re
-import time
 from datetime import datetime
-from pathlib import Path
-from typing import Any
 
-from google import genai
-from google.auth.transport.requests import Request
-from google.genai import types as genai_types
-from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
-from googleapiclient.discovery import build
-from googleapiclient.errors import HttpError
-from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
-from pydantic import BaseModel, Field, field_validator
-
-# ---------------------------------------------------------------------------
-# Constants & Configuration
-# ---------------------------------------------------------------------------
-SCOPES = [
-    "https://www.googleapis.com/auth/gmail.modify",
-    "https://www.googleapis.com/auth/spreadsheets",
-    "https://www.googleapis.com/auth/drive.file",
-]
-
-CREDENTIALS_FILE = "credentials.json"
-TOKEN_FILE = "token.json"
-GMAIL_QUERY = "label:Project-Statements is:unread"
-GMAIL_MCP_URL = "https://gmailmcp.googleapis.com/mcp/v1"
-FOLDER_NAME = "Agentic Credit Card Finance Monitor"
-CURRENT_YEAR = datetime.now().year
-SHEET_NAME = f"Monthly_Finances_{CURRENT_YEAR}"
-INSIGHTS_TAB = "Insights_Log"
-GEMINI_MODEL = "gemini-2.5-flash"
-
-MONTH_NAMES = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-]
-
-HEADER_ROW = [
-    "Due Date",
-    "Company",
-    "Card Name",
-    "Last 4 Digits",
-    "Balance ($)",
-    "Running Total ($)",
-    "Gmail Message-ID",
-]
-
-INSIGHTS_HEADER = [
-    "Timestamp",
-    "Time Period Compared",
-    "Category",
-    "Observation",
-    "Severity",
-]
-
-# ---------------------------------------------------------------------------
-# Lazy initialized service clients
-# ---------------------------------------------------------------------------
-_creds = None
-_gmail_service = None
-_drive_service = None
-_sheets_service = None
-_gemini_client = None
-
-
-def get_credentials() -> Credentials:
-    """Return valid OAuth 2.0 credentials, refreshing or re-authorising as needed."""
-    global _creds
-    if _creds is not None:
-        return _creds
-
-    creds: Credentials | None = None
-    if Path(TOKEN_FILE).exists():
-        creds = Credentials.from_authorized_user_file(TOKEN_FILE, SCOPES)
-
-    has_modify_scope = False
-    if creds and creds.scopes:
-        has_modify_scope = any(
-            s in creds.scopes
-            for s in [
-                "https://www.googleapis.com/auth/gmail.modify",
-                "https://mail.google.com/",
-            ]
-        )
-
-    if not creds or not creds.valid or not has_modify_scope:
-        if creds and creds.expired and creds.refresh_token and has_modify_scope:
-            try:
-                creds.refresh(Request())
-            except Exception as exc:
-                print(f"[AUTH] Token refresh failed ({exc}); initiating new flow.")
-                creds = None
-        else:
-            creds = None
-
-        if not creds:
-            if not Path(CREDENTIALS_FILE).exists():
-                raise FileNotFoundError(
-                    f"'{CREDENTIALS_FILE}' not found. Download it from Google Cloud Console "
-                    "(OAuth 2.0 Desktop client) and place it in the working directory."
-                )
-            flow = InstalledAppFlow.from_client_secrets_file(CREDENTIALS_FILE, SCOPES)
-            creds = flow.run_local_server(port=0)
-
-        Path(TOKEN_FILE).write_text(creds.to_json())
-        print("[AUTH] Token saved to", TOKEN_FILE)
-
-    _creds = creds
-    return creds
-
-
-def get_gmail_service():
-    global _gmail_service
-    if _gmail_service is None:
-        _gmail_service = build("gmail", "v1", credentials=get_credentials())
-    return _gmail_service
-
-
-def get_drive_service():
-    global _drive_service
-    if _drive_service is None:
-        _drive_service = build("drive", "v3", credentials=get_credentials())
-    return _drive_service
-
-
-def get_sheets_service():
-    global _sheets_service
-    if _sheets_service is None:
-        _sheets_service = build("sheets", "v4", credentials=get_credentials())
-    return _sheets_service
-
-
-def get_gemini_client():
-    global _gemini_client
-    if _gemini_client is None:
-        api_key = os.environ.get("GEMINI_API_KEY", "")
-        _gemini_client = genai.Client(api_key=api_key)
-    return _gemini_client
-
-
-# ---------------------------------------------------------------------------
-# Agent Skills Loader
-# ---------------------------------------------------------------------------
-SKILLS_BASE_DIR = Path(__file__).parent.parent / ".agents" / "skills"
-
-
-def _load_skill_module(skill_name: str):
-    """Load and return the module at .agents/skills/<skill_name>/scripts/skill.py."""
-    skill_path = SKILLS_BASE_DIR / skill_name / "scripts" / "skill.py"
-    if not skill_path.exists():
-        raise FileNotFoundError(
-            f"[SKILLS] Skill script not found: {skill_path}\n"
-            f"         Ensure .agents/skills/{skill_name}/scripts/skill.py exists."
-        )
-    spec = importlib.util.spec_from_file_location(skill_name, skill_path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-# Load skill modules once at import time
-_skill_historical = _load_skill_module("analyze-historical-trends")
-_skill_anomaly = _load_skill_module("log-financial-anomaly")
-
-# Re-export skill callables
-fetch_historical_data_impl = _skill_historical.fetch_historical_data_impl
-log_insight_to_sheet_impl = _skill_anomaly.log_insight_to_sheet_impl
-_get_existing_insights = _skill_anomaly._get_existing_insights
-
-
-# ---------------------------------------------------------------------------
-# Pydantic Schema
-# ---------------------------------------------------------------------------
-class StatementRecord(BaseModel):
-    """Parsed credit card statement extracted from an email body."""
-
-    company: str = Field(..., description="Issuing company / bank name")
-    card_name: str = Field(..., description="Name of the credit card product")
-    last_four: str = Field(..., description="Last 4 digits of the card number")
-    due_date: str = Field(..., description="Payment due date in YYYY-MM-DD format")
-    balance: float = Field(..., description="Current statement balance as a float")
-
-    @field_validator("last_four")
-    @classmethod
-    def validate_last_four(cls, v: str) -> str:
-        digits = re.sub(r"\D", "", v)
-        if len(digits) != 4:
-            raise ValueError(f"last_four must be exactly 4 digits, got: '{v}'")
-        return digits
-
-    @field_validator("due_date")
-    @classmethod
-    def validate_due_date(cls, v: str) -> str:
-        for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%B %d, %Y", "%b %d, %Y", "%d-%b-%Y"):
-            try:
-                return datetime.strptime(v.strip(), fmt).strftime("%Y-%m-%d")
-            except ValueError:
-                continue
-        raise ValueError(f"Unrecognised due_date format: '{v}'")
-
-    @field_validator("balance", mode="before")
-    @classmethod
-    def coerce_balance(cls, v: Any) -> float:
-        if isinstance(v, str):
-            v = re.sub(r"[$,\s]", "", v)
-        return float(v)
-
-
-# ---------------------------------------------------------------------------
-# Gmail helpers
-# ---------------------------------------------------------------------------
-def decode_email_body(payload: dict) -> str:
-    """Recursively decode a Gmail message payload into plain text."""
-    parts = payload.get("parts", [])
-    if not parts:
-        data = payload.get("body", {}).get("data", "")
-        return (
-            base64.urlsafe_b64decode(data + "==").decode("utf-8", errors="replace")
-            if data
-            else ""
-        )
-
-    text_parts: list[str] = []
-    for part in parts:
-        mime = part.get("mimeType", "")
-        if mime == "text/plain":
-            data = part.get("body", {}).get("data", "")
-            if data:
-                text_parts.append(
-                    base64.urlsafe_b64decode(data + "==").decode(
-                        "utf-8", errors="replace"
-                    )
-                )
-        elif mime.startswith("multipart/"):
-            text_parts.append(decode_email_body(part))
-
-    return "\n".join(text_parts)
-
-
-async def fetch_emails_via_mcp(gmail_service, creds: Credentials) -> list[dict]:
-    """
-    Fetch unread Project-Statements emails via Google's official remote Gmail MCP
-    server (gmailmcp.googleapis.com) using the streamable-HTTP transport.
-    """
-    if creds.expired and creds.refresh_token:
-        try:
-            creds.refresh(Request())
-        except Exception as exc:
-            print(f"[MCP] Could not refresh token before MCP call: {exc}")
-
-    auth_headers = {"Authorization": f"Bearer {creds.token}"}
-
-    try:
-        async with streamablehttp_client(
-            url=GMAIL_MCP_URL,
-            headers=auth_headers,
-        ) as (read, write, _):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-
-                list_result = await session.call_tool(
-                    "search_emails",
-                    {"query": GMAIL_QUERY, "maxResults": 50},
-                )
-                raw_messages = (
-                    list_result.content if hasattr(list_result, "content") else []
-                )
-
-                emails: list[dict] = []
-                for msg_stub in raw_messages:
-                    msg_id = (
-                        msg_stub.get("id")
-                        or msg_stub.get("messageId")
-                        or msg_stub.get("message_id", "")
-                    )
-                    if not msg_id:
-                        continue
-
-                    try:
-                        detail_result = await session.call_tool(
-                            "get_email",
-                            {"messageId": msg_id},
-                        )
-                        detail = (
-                            detail_result.content[0] if detail_result.content else {}
-                        )
-                    except Exception as detail_exc:
-                        print(
-                            f"[MCP] Could not fetch detail for {msg_id}: {detail_exc}"
-                        )
-                        detail = {}
-
-                    emails.append(
-                        {
-                            "message_id": msg_id,
-                            "subject": detail.get("subject", ""),
-                            "body": detail.get("body", "") or detail.get("snippet", ""),
-                        }
-                    )
-
-                print(
-                    f"[MCP] Fetched {len(emails)} email(s) via gmailmcp.googleapis.com."
-                )
-                return emails
-
-    except Exception as exc:
-        print(
-            f"[MCP] Official Gmail MCP endpoint unavailable ({exc}).\n"
-            f"      Falling back to direct Gmail REST API."
-        )
-        return _fetch_emails_direct(gmail_service)
-
-
-def _fetch_emails_direct(gmail_service) -> list[dict]:
-    """Direct Gmail REST API fallback for fetching unread Project-Statements emails."""
-    emails: list[dict] = []
-    try:
-        response = (
-            gmail_service.users()
-            .messages()
-            .list(userId="me", q=GMAIL_QUERY, maxResults=50)
-            .execute()
-        )
-        messages = response.get("messages", [])
-
-        for stub in messages:
-            internal_id = stub["id"]  # Gmail internal ID — needed for batchModify
-            try:
-                full_msg = (
-                    gmail_service.users()
-                    .messages()
-                    .get(userId="me", id=internal_id, format="full")
-                    .execute()
-                )
-                headers = {
-                    h["name"].lower(): h["value"]
-                    for h in full_msg.get("payload", {}).get("headers", [])
-                }
-                body = decode_email_body(full_msg.get("payload", {}))
-                emails.append(
-                    {
-                        # message_id stored in the sheet: use RFC Message-ID header for
-                        # deduplication (stable across re-fetches); fall back to internal ID.
-                        "message_id": headers.get("message-id", internal_id),
-                        # internal_id is the Gmail thread/message ID required by the
-                        # batchModify API to mark the message as read.
-                        "internal_id": internal_id,
-                        "subject": headers.get("subject", ""),
-                        "body": body,
-                    }
-                )
-            except HttpError as inner_exc:
-                print(f"[GMAIL] Could not fetch message {internal_id}: {inner_exc}")
-
-    except HttpError as exc:
-        print(f"[GMAIL] List messages failed: {exc}")
-        raise exc
-
-    print(f"[GMAIL] Fetched {len(emails)} emails via direct API.")
-    return emails
-
-
-# ---------------------------------------------------------------------------
-# Gemini extraction
-# ---------------------------------------------------------------------------
-def extract_statement_with_gemini(
-    client: genai.Client,
-    email_subject: str,
-    email_body: str,
-) -> StatementRecord | None:
-    """Use Gemini to parse a single email into a StatementRecord."""
-    schema = {
-        "type": "object",
-        "properties": {
-            "company": {"type": "string"},
-            "card_name": {"type": "string"},
-            "last_four": {"type": "string"},
-            "due_date": {"type": "string"},
-            "balance": {"type": "number"},
-        },
-        "required": ["company", "card_name", "last_four", "due_date", "balance"],
-    }
-
-    system_prompt = (
-        "You are a financial data extraction specialist. "
-        "Extract credit card statement data from the provided email text. "
-        "Return ONLY valid JSON matching the schema with no additional text. "
-        "For due_date, always output in YYYY-MM-DD format. "
-        "For balance, output only the numeric value (no currency symbols). "
-        "For last_four, output only the 4-digit card number suffix. "
-        "If any required field cannot be found, output null for that field."
-    )
-
-    user_prompt = f"Subject: {email_subject}\n\nEmail Body:\n{email_body[:8000]}"
-
-    try:
-        response = client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=user_prompt,
-            config=genai_types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                response_mime_type="application/json",
-                response_schema=schema,
-                temperature=0.0,
-            ),
-        )
-
-        raw_json = response.text.strip()
-        data = json.loads(raw_json)
-
-        required_fields = ["company", "card_name", "last_four", "due_date", "balance"]
-        for field in required_fields:
-            if data.get(field) is None or data.get(field) == "":
-                print(f"[GEMINI] Null field '{field}' in extraction; skipping email.")
-                return None
-
-        return StatementRecord(**data)
-
-    except (json.JSONDecodeError, ValueError) as exc:
-        print(f"[GEMINI] Extraction parse error: {exc}")
-        return None
-    except Exception as exc:
-        print(f"[GEMINI] API error during extraction: {exc}")
-        return None
-
-
-# ---------------------------------------------------------------------------
-# Drive & Sheets helpers (imported from spreadsheet_tools)
-# ---------------------------------------------------------------------------
-from app.spreadsheet_tools import (  # noqa: E402
+# 4. Import Analysis Engine
+from .analysis_engine import (
+    _get_existing_insights,
+    analyze_financial_data,
+    fetch_historical_data_impl,
+    log_insight_to_sheet_impl,
+)
+
+# 2. Import Email Processor functions
+from .email_processor import (
+    decode_email_body,
+    fetch_emails_via_mcp,
+    mark_emails_read,
+)
+
+# 3. Import Extraction tools & schemas
+from .extraction_tools import (
+    StatementRecord,
+    extract_statement_with_gemini,
+)
+
+# 1. Import GCP authorization & services
+from .gcp_services import (
+    CREDENTIALS_FILE,
+    SCOPES,
+    TOKEN_FILE,
+    get_credentials,
+    get_drive_service,
+    get_gemini_client,
+    get_gmail_service,
+    get_sheets_service,
+)
+
+# 5. Import Spreadsheet manipulation helpers & constants
+from .spreadsheet_tools import (
+    FOLDER_NAME,
+    HEADER_ROW,
+    INSIGHTS_HEADER,
+    INSIGHTS_TAB,
+    MONTH_NAMES,
     _format_all_existing_tabs,
     append_row_to_sheet,
     ensure_sheet_tab,
@@ -465,10 +73,58 @@ from app.spreadsheet_tools import (  # noqa: E402
     sort_tab_by_due_date,
 )
 
+# Constants for backward-compatible naming & script access
+CURRENT_YEAR = datetime.now().year
+SHEET_NAME = f"Monthly_Finances_{CURRENT_YEAR}"
+GEMINI_MODEL = "gemini-2.5-flash"
 
-# ---------------------------------------------------------------------------
-# Exposed ADK Agent Tools
-# ---------------------------------------------------------------------------
+# Define __all__ to explicitly declare public API and prevent Ruff F401 (unused import) removals
+__all__ = [
+    "CREDENTIALS_FILE",
+    "CURRENT_YEAR",
+    "FOLDER_NAME",
+    "GEMINI_MODEL",
+    "HEADER_ROW",
+    "INSIGHTS_HEADER",
+    "INSIGHTS_TAB",
+    "MONTH_NAMES",
+    "SCOPES",
+    "SHEET_NAME",
+    "TOKEN_FILE",
+    "StatementRecord",
+    "_format_all_existing_tabs",
+    "_get_existing_insights",
+    "analyze_financial_data",
+    "append_row_to_sheet",
+    "decode_email_body",
+    "ensure_sheet_tab",
+    "extract_statement_with_gemini",
+    "fetch_emails_via_mcp",
+    "fetch_historical_data_impl",
+    "get_credentials",
+    "get_drive_service",
+    "get_existing_message_ids",
+    "get_gemini_client",
+    "get_gmail_service",
+    "get_or_create_folder",
+    "get_or_create_spreadsheet",
+    "get_sheet_metadata",
+    "get_sheets_service",
+    "get_spreadsheet_summary",
+    "log_insight_to_sheet_impl",
+    "mark_emails_read",
+    "process_new_statements",
+    "setup_frozen_header",
+    "setup_insights_tab",
+    "sort_tab_by_due_date",
+]
+
+
+# ===========================================================================
+# Compound ADK Tools
+# ===========================================================================
+
+
 async def process_new_statements() -> dict:
     """Fetch unread statement emails via Gmail MCP, extract statement details with Gemini, and write to spreadsheet.
 
@@ -581,254 +237,6 @@ async def process_new_statements() -> dict:
     }
 
 
-def analyze_financial_data(
-    start_year: int | None = None,
-    start_month: int | None = None,
-    end_year: int | None = None,
-    end_month: int | None = None,
-) -> dict:
-    """Fetch monthly balance data and identify spending spikes, debt creep, or missing statements.
-
-    Supports four analysis modes based on the parameters provided:
-    - **Default (no args)**: compares last calendar year vs. the current year-to-date,
-      then drills into last month vs. this month.
-    - **Full-year comparison**: pass start_year and end_year (e.g. 2024 → 2025).
-    - **Year-to-date**: pass only start_year and end_year with no month bounds.
-    - **Month-to-month or custom range**: pass start_year + start_month and/or
-      end_year + end_month to scope the analysis to specific months.
-
-    Args:
-        start_year:  First year of the analysis window (default: last calendar year).
-        start_month: First month (1-12) of the window (default: January, or current month for YTD).
-        end_year:    Last year of the analysis window (default: current year).
-        end_month:   Last month (1-12) of the window (default: current calendar month).
-
-    Returns:
-        dict: A summary of the anomalies detected and logged.
-    """
-    now = datetime.now()
-    current_year = now.year
-    current_month = now.month
-    last_year = current_year - 1
-
-    # Apply defaults so every path has concrete values.
-    resolved_start_year = start_year if start_year is not None else last_year
-    resolved_end_year = end_year if end_year is not None else current_year
-    resolved_start_month = start_month if start_month is not None else 1
-    resolved_end_month = end_month if end_month is not None else current_month
-
-    years_needed = list(range(resolved_start_year, resolved_end_year + 1))
-
-    # Human-readable description of the window being analysed.
-    start_label = f"{MONTH_NAMES[resolved_start_month - 1]} {resolved_start_year}"
-    end_label = f"{MONTH_NAMES[resolved_end_month - 1]} {resolved_end_year}"
-    range_label = (
-        f"{start_label} → {end_label}" if start_label != end_label else start_label
-    )
-
-    sheets_service = get_sheets_service()
-    drive_service = get_drive_service()
-    gemini_client = get_gemini_client()
-
-    folder_id = get_or_create_folder(drive_service, FOLDER_NAME)
-    spreadsheet_id = get_or_create_spreadsheet(
-        drive_service, sheets_service, SHEET_NAME, folder_id
-    )
-    _format_all_existing_tabs(sheets_service, spreadsheet_id)
-    existing_tabs = get_sheet_metadata(sheets_service, spreadsheet_id)
-
-    insights_sheet_id = ensure_sheet_tab(
-        sheets_service, spreadsheet_id, INSIGHTS_TAB, existing_tabs
-    )
-    setup_insights_tab(sheets_service, spreadsheet_id, insights_sheet_id, INSIGHTS_TAB)
-
-    fetch_tool = genai_types.Tool(
-        function_declarations=[
-            genai_types.FunctionDeclaration(
-                name="fetch_historical_data",
-                description=(
-                    "Retrieve aggregated monthly credit card balance data for one or more years. "
-                    "Returns a nested dict: year → month → list of float balances."
-                ),
-                parameters=genai_types.Schema(
-                    type=genai_types.Type.OBJECT,
-                    properties={
-                        "years": genai_types.Schema(
-                            type=genai_types.Type.ARRAY,
-                            items=genai_types.Schema(type=genai_types.Type.INTEGER),
-                            description="List of calendar years to retrieve, e.g. [2025, 2026].",
-                        )
-                    },
-                    required=["years"],
-                ),
-            )
-        ]
-    )
-
-    log_tool = genai_types.Tool(
-        function_declarations=[
-            genai_types.FunctionDeclaration(
-                name="log_insight_to_sheet",
-                description="Log a financial insight or anomaly to the Insights_Log tab.",
-                parameters=genai_types.Schema(
-                    type=genai_types.Type.OBJECT,
-                    properties={
-                        "category": genai_types.Schema(
-                            type=genai_types.Type.STRING,
-                            description=(
-                                "Insight category. One of: 'SpendingSpike', 'DebtCreep', "
-                                "'MissingStatement', 'General'."
-                            ),
-                        ),
-                        "observation": genai_types.Schema(
-                            type=genai_types.Type.STRING,
-                            description="Human-readable description of the anomaly or insight.",
-                        ),
-                        "severity": genai_types.Schema(
-                            type=genai_types.Type.STRING,
-                            description="Severity level: 'Low', 'Medium', or 'High'.",
-                        ),
-                        "time_period_compared": genai_types.Schema(
-                            type=genai_types.Type.STRING,
-                            description="The specific time period being compared or analyzed (e.g. '2025 vs 2026', 'Jan 2025 vs Feb 2025').",
-                        ),
-                    },
-                    required=["category", "observation", "severity"],
-                ),
-            )
-        ]
-    )
-
-    system_prompt = (
-        "You are a senior financial analyst AI. Your task is to analyse credit card spending data "
-        "and identify anomalies. You have two tools:\n"
-        "1. fetch_historical_data(years): retrieves monthly balance data for the given years.\n"
-        "2. log_insight_to_sheet(category, observation, severity, time_period_compared): logs insights.\n\n"
-        f"Analysis window: {range_label}\n"
-        f"Years to fetch: {years_needed}\n"
-        f"Months in scope: {MONTH_NAMES[resolved_start_month - 1]} through "
-        f"{MONTH_NAMES[resolved_end_month - 1]} (only within the boundary years; "
-        f"intermediate years use all 12 months).\n\n"
-        "Perform the following steps:\n"
-        f"a) Call fetch_historical_data with years={years_needed}.\n"
-        "b) Filter the returned data to only the months inside the analysis window.\n"
-        "c) Identify spending spikes (>20% month-over-month OR year-over-year increase).\n"
-        "d) Identify debt creep (consistent upward trend across 3+ consecutive months).\n"
-        "e) Identify missing statements: Check every month and year within the analysis window "
-        f"({range_label}). If a month is absent from the fetched results or has an empty list of "
-        "balances, but adjacent or surrounding months or years have data, flag it as a 'MissingStatement' "
-        "and log it using log_insight_to_sheet. If an entire requested year's spreadsheet is missing or "
-        "returned as empty, explicitly log a 'MissingStatement' for that year.\n"
-        "f) Log ALL identified issues using log_insight_to_sheet — be specific with amounts, percentages, and "
-        "ensure to populate 'time_period_compared' with the comparison range (e.g. 'Jan 2025 vs Feb 2025').\n"
-        "g) Log a 'General' summary insight when done, mentioning the date range analysed.\n"
-        "Use multiple tool calls as needed. Reason carefully before each log."
-    )
-
-    contents: list[genai_types.Content] = [
-        genai_types.Content(
-            role="user",
-            parts=[genai_types.Part(text=system_prompt)],
-        )
-    ]
-
-    max_iterations = 20
-    iteration = 0
-    logged_insights = []
-
-    while iteration < max_iterations:
-        iteration += 1
-        try:
-            response = gemini_client.models.generate_content(
-                model=GEMINI_MODEL,
-                contents=contents,
-                config=genai_types.GenerateContentConfig(
-                    tools=[fetch_tool, log_tool],
-                    tool_config=genai_types.ToolConfig(
-                        function_calling_config=genai_types.FunctionCallingConfig(
-                            mode=genai_types.FunctionCallingConfigMode.AUTO,
-                        )
-                    ),
-                    temperature=0.2,
-                ),
-            )
-        except Exception as exc:
-            print(f"[ANALYTICS] Gemini API error: {exc}")
-            return {"status": "error", "message": f"Gemini API error: {exc}"}
-
-        candidate = response.candidates[0] if response.candidates else None
-        if not candidate or not candidate.content or not candidate.content.parts:
-            print("[ANALYTICS] Gemini returned an empty response or was blocked.")
-            break
-
-        parts = candidate.content.parts
-        contents.append(genai_types.Content(role="model", parts=parts))
-
-        function_calls = [
-            part.function_call
-            for part in parts
-            if hasattr(part, "function_call") and part.function_call
-        ]
-
-        if not function_calls:
-            break
-
-        tool_response_parts: list[genai_types.Part] = []
-        for fc in function_calls:
-            fn_name = fc.name
-            fn_args = dict(fc.args) if fc.args else {}
-
-            if fn_name == "fetch_historical_data":
-                years_arg = fn_args.get("years", years_needed)
-                tool_result = fetch_historical_data_impl(
-                    sheets_service, drive_service, folder_id, years_arg
-                )
-            elif fn_name == "log_insight_to_sheet":
-                time_period_val = fn_args.get("time_period_compared") or range_label
-                tool_result = log_insight_to_sheet_impl(
-                    sheets_service,
-                    spreadsheet_id,
-                    INSIGHTS_TAB,
-                    fn_args.get("category", "General"),
-                    fn_args.get("observation", ""),
-                    fn_args.get("severity", "Low"),
-                    time_period_val,
-                )
-                if tool_result.get("status") == "logged":
-                    logged_insights.append(
-                        {
-                            "category": fn_args.get("category"),
-                            "observation": fn_args.get("observation"),
-                            "severity": fn_args.get("severity"),
-                            "time_period_compared": time_period_val,
-                        }
-                    )
-            else:
-                tool_result = {"error": f"Unknown tool '{fn_name}'"}
-
-            tool_response_parts.append(
-                genai_types.Part(
-                    function_response=genai_types.FunctionResponse(
-                        name=fn_name,
-                        response={"result": tool_result},
-                    )
-                )
-            )
-
-        contents.append(genai_types.Content(role="user", parts=tool_response_parts))
-        time.sleep(0.5)
-
-    return {
-        "status": "success",
-        "message": (
-            f"Analysis complete for {range_label}. "
-            f"Logged {len(logged_insights)} new insight(s)."
-        ),
-        "range_analyzed": range_label,
-        "logged_insights": logged_insights,
-    }
-
-
 def get_spreadsheet_summary() -> dict:
     """Return current month's total credit card balance and row counts from spreadsheet.
 
@@ -883,28 +291,6 @@ def get_spreadsheet_summary() -> dict:
             "row_count": row_count,
             "total_balance": total_balance,
             "message": f"Current month: {current_month}. Found {row_count} statements with a total balance of ${total_balance:.2f}.",
-        }
-    except Exception as exc:
-        return {"status": "error", "message": str(exc)}
-
-
-def mark_emails_read(message_ids: list[str]) -> dict:
-    """Mark a list of Gmail message IDs as read by removing the UNREAD label.
-
-    Args:
-        message_ids: A list of Gmail internal message ID strings.
-
-    Returns:
-        dict: A status dict.
-    """
-    try:
-        gmail_service = get_gmail_service()
-        gmail_service.users().messages().batchModify(
-            userId="me", body={"ids": message_ids, "removeLabelIds": ["UNREAD"]}
-        ).execute()
-        return {
-            "status": "success",
-            "message": f"Successfully marked {len(message_ids)} email(s) as read.",
         }
     except Exception as exc:
         return {"status": "error", "message": str(exc)}
