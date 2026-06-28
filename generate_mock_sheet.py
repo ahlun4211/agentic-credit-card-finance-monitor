@@ -10,7 +10,7 @@ SCOPES = [
     'https://www.googleapis.com/auth/drive.file'
 ]
 
-def generate_full_year_data(sheets_service=None, drive_service=None, folder_id=None):
+def generate_full_year_data():
     """Generates 12 months of data with specific anomalies injected, matching production layout."""
     months = ["January", "February", "March", "April", "May", "June", 
               "July", "August", "September", "October", "November", "December"]
@@ -86,28 +86,10 @@ def generate_full_year_data(sheets_service=None, drive_service=None, folder_id=N
             
         tabs_data[month] = tab_rows
 
-    last_year_total_spend = "$0.00"
-    last_year_notes = "No historical sheet found"
-
-    if sheets_service and drive_service and folder_id:
-        try:
-            from app.tools import fetch_historical_data_impl
-            historical_data = fetch_historical_data_impl(sheets_service, drive_service, folder_id, [2024])
-            if 2024 in historical_data and historical_data[2024]:
-                total_sum = 0.0
-                for month_name, balances in historical_data[2024].items():
-                    total_sum += sum(balances)
-                last_year_total_spend = f"${total_sum:,.2f}"
-                last_year_notes = "Calculated Historical Total"
-                print(f"[MOCK] Calculated 2024 total spending dynamically: {last_year_total_spend}")
-        except Exception as exc:
-            print(f"[MOCK] Failed to dynamically look up 2024 data: {exc}")
-
     # Generate Summary Tab using formulas and linking to monthly tabs
     summary_data = [
         ["Year/Month", "Total Spend", "Notes"],
-        ["2024 Total", last_year_total_spend, last_year_notes],
-        ["2025 YTD", "=SUM(B4:B15)", ""]
+        ["2025 YTD", "=SUM(B3:B14)", ""]
     ]
     
     for month in months:
@@ -168,7 +150,7 @@ def create_mock_environment():
     print(f"Spreadsheet created! URL: https://docs.google.com/spreadsheets/d/{spreadsheet_id}")
 
     # 3. Generate Data & Setup Tabs
-    tabs_data, summary_data = generate_full_year_data(sheets_service, drive_service, folder_id)
+    tabs_data, summary_data = generate_full_year_data()
     print("Configuring tabs for 12 months...")
     
     requests = [{'addSheet': {'properties': {'title': 'Summary'}}}]

@@ -667,7 +667,6 @@ def setup_summary_tab(sheets_service, spreadsheet_id: str) -> None:
     """
     now = datetime.now()
     current_year = now.year
-    last_year = current_year - 1
 
     existing_tabs = get_sheet_metadata(sheets_service, spreadsheet_id)
     sheet_id = ensure_sheet_tab(sheets_service, spreadsheet_id, "Summary", existing_tabs)
@@ -683,25 +682,8 @@ def setup_summary_tab(sheets_service, spreadsheet_id: str) -> None:
         frozen_cols=1,
     )
 
-    last_year_total_spend = "$0.00"
-    last_year_notes = "No historical sheet found"
-    try:
-        drive_service = get_drive_service()
-        folder_id = get_or_create_folder(drive_service, FOLDER_NAME)
-        historical_data = fetch_historical_data_impl(sheets_service, drive_service, folder_id, [last_year])
-        if last_year in historical_data and historical_data[last_year]:
-            total_sum = 0.0
-            for month_name, balances in historical_data[last_year].items():
-                total_sum += sum(balances)
-            last_year_total_spend = f"${total_sum:,.2f}"
-            last_year_notes = "Calculated Historical Total"
-            print(f"[SHEETS] Calculated previous year ({last_year}) spending dynamically: {last_year_total_spend}")
-    except Exception as exc:
-        print(f"[SHEETS] Failed to fetch last year's spending dynamically: {exc}")
-
     summary_rows = [
-        [f"{last_year} Total", last_year_total_spend, last_year_notes],
-        [f"{current_year} YTD", "=SUM(B4:B15)", ""],
+        [f"{current_year} YTD", "=SUM(B3:B14)", ""],
     ]
     for month in MONTH_NAMES:
         summary_rows.append([f"{month} {current_year}", f"=SUM('{month}'!E2:E)", ""])
@@ -709,7 +691,7 @@ def setup_summary_tab(sheets_service, spreadsheet_id: str) -> None:
     try:
         sheets_service.spreadsheets().values().update(
             spreadsheetId=spreadsheet_id,
-            range="Summary!A2:C15",
+            range="Summary!A2:C14",
             valueInputOption="USER_ENTERED",
             body={"values": summary_rows},
         ).execute()
