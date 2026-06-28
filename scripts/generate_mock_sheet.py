@@ -3,6 +3,11 @@
 # Generates full-year credit card statements with anomalies for testing.
 # =============================================================================
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 import argparse
 
 # Import production credentials, drive, sheets, and consolidated layout initializer!

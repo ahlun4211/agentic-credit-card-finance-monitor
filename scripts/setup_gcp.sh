@@ -143,6 +143,6 @@ echo -e "   2. Refer to ${BOLD}README.md${RESET} for the exact, step-by-step set
 echo -e "      - Creating the python virtual environment"
 echo -e "      - Installing dependencies with ${BOLD}agents-cli install${RESET}"
 echo -e "      - Selecting your Gemini auth (Option A: AI Studio Key vs Option B: Vertex AI ADC)"
-echo -e "      - Optionally seeding mock test data via ${BOLD}generate_mock_sheet.py${RESET}"
+echo -e "      - Optionally seeding mock test data via ${BOLD}scripts/generate_mock_sheet.py${RESET}"
 echo -e "      - Launching the agent via ${BOLD}agents-cli playground${RESET}"
 echo ""

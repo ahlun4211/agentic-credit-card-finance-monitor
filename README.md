@@ -37,13 +37,13 @@ To prevent the LLM from accidentally corrupting aggregation formulas, the agent 
 
 ## Grader Quickstart Guide
 
-### 1. Environment Setup (`setup_gcp.sh`)
+### 1. Environment Setup (`scripts/setup_gcp.sh`)
 
 To simplify evaluation, run the included setup script to configure your Google Cloud Project:
 
 ```bash
-chmod +x setup_gcp.sh
-./setup_gcp.sh
+chmod +x scripts/setup_gcp.sh
+./scripts/setup_gcp.sh
 ```
 
 *This script will prompt for your `PROJECT_ID`, enable Gmail (`gmail.googleapis.com`), Gmail MCP (`gmailmcp.googleapis.com`), Google Sheets, Google Drive, and Vertex AI (`aiplatform.googleapis.com`) APIs, and provide the exact URL to configure your Desktop OAuth Consent Screen.*
@@ -94,10 +94,10 @@ Make sure your virtual environment is activated before running this command:
 
 ```bash
 # Run interactively (will prompt you for the target year and whether to overwrite an existing sheet)
-python generate_mock_sheet.py
+python scripts/generate_mock_sheet.py
 
 # Or run with CLI parameters (e.g., for year 2026, overwriting/seeding data immediately)
-python generate_mock_sheet.py --year 2026 --overwrite
+python scripts/generate_mock_sheet.py --year 2026 --overwrite
 ```
 
 *Note: The generated spreadsheet is named `Monthly_Finances_YYYY` (e.g., `Monthly_Finances_2025` or `Monthly_Finances_2026`) without any "Mock_" prefix, matching production behavior exactly.*
@@ -125,7 +125,7 @@ export GEMINI_API_KEY='your_gemini_api_key_here'
 *(Get a free key at [aistudio.google.com](https://aistudio.google.com/apikey))*
 
 #### Option B: Google Cloud Application Default Credentials (Uses Vertex AI)
-If you have run `setup_gcp.sh` and want to route calls through Google Cloud's Vertex AI:
+If you have run `scripts/setup_gcp.sh` and want to route calls through Google Cloud's Vertex AI:
 ```bash
 gcloud auth application-default login
 ```
