@@ -13,52 +13,48 @@ from __future__ import annotations
 import base64
 import json
 from datetime import datetime
-from typing import Any
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 
-from google.genai import types as genai_types
 import pytest
+from google.genai import types as genai_types
 from googleapiclient.errors import HttpError
-
 from httplib2 import Response
 
 # ---------------------------------------------------------------------------
 # Module under test
 # ---------------------------------------------------------------------------
-import app.tools as fm
 from app.tools import (
+    CURRENT_YEAR,
+    FOLDER_NAME,
+    HEADER_ROW,
+    INSIGHTS_HEADER,
+    INSIGHTS_TAB,
+    MONTH_NAMES,
+    SHEET_NAME,
     StatementRecord,
+    _get_existing_insights,
+    analyze_financial_data,
+    append_row_to_sheet,
     decode_email_body,
+    ensure_sheet_tab,
+    extract_statement_with_gemini,
+    fetch_historical_data_impl,
+    get_existing_message_ids,
     get_or_create_folder,
     get_or_create_spreadsheet,
     get_sheet_metadata,
-    ensure_sheet_tab,
-    get_existing_message_ids,
-    append_row_to_sheet,
-    sort_tab_by_due_date,
     log_insight_to_sheet_impl,
-    _get_existing_insights,
-    fetch_historical_data_impl,
-    extract_statement_with_gemini,
-    setup_frozen_header,
-    setup_insights_tab,
-    HEADER_ROW,
-    INSIGHTS_HEADER,
-    MONTH_NAMES,
-    FOLDER_NAME,
-    SHEET_NAME,
-    INSIGHTS_TAB,
-    CURRENT_YEAR,
     mark_emails_read,
     process_new_statements,
-    analyze_financial_data,
+    setup_frozen_header,
+    setup_insights_tab,
+    sort_tab_by_due_date,
 )
-
-
 
 # ===========================================================================
 # Helpers
 # ===========================================================================
+
 
 def _http_error(status: int = 500) -> HttpError:
     """Build a minimal HttpError for mock raise scenarios."""
@@ -89,8 +85,8 @@ def _make_record(**kwargs) -> StatementRecord:
 # 1. Pydantic Schema — StatementRecord
 # ===========================================================================
 
-class TestStatementRecord:
 
+class TestStatementRecord:
     # --- last_four validator ---
 
     def test_last_four_bare_digits_accepted(self):
@@ -184,8 +180,8 @@ class TestStatementRecord:
 # 2. decode_email_body
 # ===========================================================================
 
-class TestDecodeEmailBody:
 
+class TestDecodeEmailBody:
     def test_simple_body_no_parts(self):
         payload = {"body": {"data": _b64("Hello world")}}
         assert decode_email_body(payload) == "Hello world"
@@ -201,7 +197,10 @@ class TestDecodeEmailBody:
     def test_text_plain_part(self):
         payload = {
             "parts": [
-                {"mimeType": "text/plain", "body": {"data": _b64("Statement balance: $500")}},
+                {
+                    "mimeType": "text/plain",
+                    "body": {"data": _b64("Statement balance: $500")},
+                },
             ]
         }
         assert "Statement balance: $500" in decode_email_body(payload)
@@ -253,9 +252,11 @@ class TestDecodeEmailBody:
 # 3. get_or_create_folder
 # ===========================================================================
 
-class TestGetOrCreateFolder:
 
-    def _mock_drive(self, found: bool = True, folder_id: str = "folder-abc") -> MagicMock:
+class TestGetOrCreateFolder:
+    def _mock_drive(
+        self, found: bool = True, folder_id: str = "folder-abc"
+    ) -> MagicMock:
         drive = MagicMock()
         files_list_result = {"files": [{"id": folder_id}]} if found else {"files": []}
         drive.files().list().execute.return_value = files_list_result
@@ -268,7 +269,7 @@ class TestGetOrCreateFolder:
         result = get_or_create_folder(drive, FOLDER_NAME)
         assert result == "existing-123"
         # create() should never have been called for an existing folder
-        create_calls = [c for c in drive.files.return_value.create.call_args_list]
+        create_calls = list(drive.files.return_value.create.call_args_list)
         assert create_calls == []
 
     def test_creates_folder_when_not_found(self):
@@ -277,7 +278,10 @@ class TestGetOrCreateFolder:
         assert result == "new-folder-id"
         # Verify create was called with the correct folder metadata
         drive.files().create.assert_called_once_with(
-            body={"name": FOLDER_NAME, "mimeType": "application/vnd.google-apps.folder"},
+            body={
+                "name": FOLDER_NAME,
+                "mimeType": "application/vnd.google-apps.folder",
+            },
             fields="id",
         )
 
@@ -300,8 +304,8 @@ class TestGetOrCreateFolder:
 # 4. get_or_create_spreadsheet
 # ===========================================================================
 
-class TestGetOrCreateSpreadsheet:
 
+class TestGetOrCreateSpreadsheet:
     def test_returns_existing_spreadsheet_id(self):
         drive = MagicMock()
         sheets = MagicMock()
@@ -314,7 +318,9 @@ class TestGetOrCreateSpreadsheet:
         drive = MagicMock()
         sheets = MagicMock()
         drive.files().list().execute.return_value = {"files": []}
-        sheets.spreadsheets().create().execute.return_value = {"spreadsheetId": "ss-new"}
+        sheets.spreadsheets().create().execute.return_value = {
+            "spreadsheetId": "ss-new"
+        }
         drive.files().update().execute.return_value = {}
         drive.reset_mock()  # clear setup-phase call counts
         sheets.reset_mock()
@@ -342,8 +348,8 @@ class TestGetOrCreateSpreadsheet:
 # 5. get_sheet_metadata
 # ===========================================================================
 
-class TestGetSheetMetadata:
 
+class TestGetSheetMetadata:
     def test_returns_title_to_id_mapping(self):
         sheets = MagicMock()
         sheets.spreadsheets().get().execute.return_value = {
@@ -372,8 +378,8 @@ class TestGetSheetMetadata:
 # 6. ensure_sheet_tab
 # ===========================================================================
 
-class TestEnsureSheetTab:
 
+class TestEnsureSheetTab:
     def test_returns_existing_sheet_id_without_api_call(self):
         sheets = MagicMock()
         existing = {"January": 42}
@@ -402,8 +408,8 @@ class TestEnsureSheetTab:
 # 7. get_existing_message_ids  (deduplication)
 # ===========================================================================
 
-class TestGetExistingMessageIds:
 
+class TestGetExistingMessageIds:
     def test_returns_set_of_message_ids(self):
         sheets = MagicMock()
         sheets.spreadsheets().values().get().execute.return_value = {
@@ -449,8 +455,8 @@ class TestGetExistingMessageIds:
 # 8. append_row_to_sheet
 # ===========================================================================
 
-class TestAppendRowToSheet:
 
+class TestAppendRowToSheet:
     def test_appends_correct_row_structure(self):
         sheets = MagicMock()
         sheets.spreadsheets().values().append().execute.return_value = {}
@@ -493,23 +499,25 @@ class TestAppendRowToSheet:
 # 9. sort_tab_by_due_date
 # ===========================================================================
 
-class TestSortTabByDueDate:
 
+class TestSortTabByDueDate:
     def test_sort_request_targets_row_2_plus(self):
         sheets = MagicMock()
         sheets.spreadsheets().batchUpdate().execute.return_value = {}
-        sheets.spreadsheets().values().get().execute.return_value = {"values": [["2026-07-15"], ["2026-07-18"]]}
+        sheets.spreadsheets().values().get().execute.return_value = {
+            "values": [["2026-07-15"], ["2026-07-18"]]
+        }
         sheets.spreadsheets().values().update().execute.return_value = {}
-        
+
         sort_tab_by_due_date(sheets, "ss-id", sheet_id=7, tab_name="July")
 
         call_kwargs = sheets.spreadsheets().batchUpdate.call_args
         body = call_kwargs.kwargs["body"]
         sort_range = body["requests"][0]["sortRange"]
 
-        assert sort_range["range"]["startRowIndex"] == 1   # 0-indexed row 2
+        assert sort_range["range"]["startRowIndex"] == 1  # 0-indexed row 2
         assert sort_range["range"]["sheetId"] == 7
-        
+
         # Verify multi-key sorting specs
         specs = sort_range["sortSpecs"]
         assert len(specs) == 4
@@ -532,6 +540,7 @@ class TestSortTabByDueDate:
 # ===========================================================================
 # 10. log_insight_to_sheet_impl  (with deduplication)
 # ===========================================================================
+
 
 class TestLogInsightToSheetImpl:
     """Tests for log_insight_to_sheet_impl, including deduplication behaviour."""
@@ -558,8 +567,12 @@ class TestLogInsightToSheetImpl:
     def test_returns_logged_status_on_success(self):
         sheets = self._mock_sheets_no_existing()
         result = log_insight_to_sheet_impl(
-            sheets, "ss-id", INSIGHTS_TAB,
-            "SpendingSpike", "June balance 14x normal", "High"
+            sheets,
+            "ss-id",
+            INSIGHTS_TAB,
+            "SpendingSpike",
+            "June balance 14x normal",
+            "High",
         )
         assert result["status"] == "logged"
         assert "timestamp" in result
@@ -567,9 +580,13 @@ class TestLogInsightToSheetImpl:
     def test_appended_row_has_correct_columns(self):
         sheets = self._mock_sheets_no_existing()
         log_insight_to_sheet_impl(
-            sheets, "ss-id", INSIGHTS_TAB,
-            "DebtCreep", "Balance rose 6 months consecutively", "Medium",
-            "2025 vs 2026"
+            sheets,
+            "ss-id",
+            INSIGHTS_TAB,
+            "DebtCreep",
+            "Balance rose 6 months consecutively",
+            "Medium",
+            "2025 vs 2026",
         )
         call_kwargs = sheets.spreadsheets().values().append.call_args
         body = call_kwargs.kwargs["body"]
@@ -608,10 +625,16 @@ class TestLogInsightToSheetImpl:
 
     def test_duplicate_returns_duplicate_status(self):
         """Exact match on (category, observation) must be skipped."""
-        sheets = self._mock_sheets_with_existing("SpendingSpike", "June balance 14x normal")
+        sheets = self._mock_sheets_with_existing(
+            "SpendingSpike", "June balance 14x normal"
+        )
         result = log_insight_to_sheet_impl(
-            sheets, "ss-id", INSIGHTS_TAB,
-            "SpendingSpike", "June balance 14x normal", "High"
+            sheets,
+            "ss-id",
+            INSIGHTS_TAB,
+            "SpendingSpike",
+            "June balance 14x normal",
+            "High",
         )
         assert result["status"] == "duplicate"
         assert result["category"] == "SpendingSpike"
@@ -630,8 +653,7 @@ class TestLogInsightToSheetImpl:
         """Leading/trailing whitespace in category or observation must be stripped."""
         sheets = self._mock_sheets_with_existing("General", "Summary complete")
         result = log_insight_to_sheet_impl(
-            sheets, "ss-id", INSIGHTS_TAB,
-            "  General  ", "  Summary complete  ", "Low"
+            sheets, "ss-id", INSIGHTS_TAB, "  General  ", "  Summary complete  ", "Low"
         )
         assert result["status"] == "duplicate"
 
@@ -639,8 +661,12 @@ class TestLogInsightToSheetImpl:
         """Same observation under a different category must be treated as new."""
         sheets = self._mock_sheets_with_existing("DebtCreep", "Balance rising")
         result = log_insight_to_sheet_impl(
-            sheets, "ss-id", INSIGHTS_TAB,
-            "SpendingSpike", "Balance rising", "High"  # different category
+            sheets,
+            "ss-id",
+            INSIGHTS_TAB,
+            "SpendingSpike",
+            "Balance rising",
+            "High",  # different category
         )
         assert result["status"] == "logged"
 
@@ -648,8 +674,7 @@ class TestLogInsightToSheetImpl:
         """Same category with a different observation must be treated as new."""
         sheets = self._mock_sheets_with_existing("General", "Run complete")
         result = log_insight_to_sheet_impl(
-            sheets, "ss-id", INSIGHTS_TAB,
-            "General", "Different observation", "Low"
+            sheets, "ss-id", INSIGHTS_TAB, "General", "Different observation", "Low"
         )
         assert result["status"] == "logged"
 
@@ -672,6 +697,7 @@ class TestLogInsightToSheetImpl:
 # 10b. _get_existing_insights
 # ===========================================================================
 
+
 class TestGetExistingInsights:
     """Unit tests for the private dedup-read helper."""
 
@@ -680,7 +706,7 @@ class TestGetExistingInsights:
         sheets.spreadsheets().values().get().execute.return_value = {
             "values": [
                 ["SpendingSpike", "June balance 14x normal"],
-                ["DebtCreep",     "Balance rising 6 months"],
+                ["DebtCreep", "Balance rising 6 months"],
             ]
         }
         result = _get_existing_insights(sheets, "ss-id", INSIGHTS_TAB)
@@ -732,8 +758,8 @@ class TestGetExistingInsights:
 # 11. fetch_historical_data_impl
 # ===========================================================================
 
-class TestFetchHistoricalDataImpl:
 
+class TestFetchHistoricalDataImpl:
     def _make_drive_with_file(self, ss_id: str = "hist-ss") -> MagicMock:
         drive = MagicMock()
         drive.files().list().execute.return_value = {"files": [{"id": ss_id}]}
@@ -813,9 +839,11 @@ class TestFetchHistoricalDataImpl:
 # 12. extract_statement_with_gemini  (mocked Gemini client)
 # ===========================================================================
 
-class TestExtractStatementWithGemini:
 
-    def _mock_client(self, json_payload: dict | None, raise_exc: Exception | None = None):
+class TestExtractStatementWithGemini:
+    def _mock_client(
+        self, json_payload: dict | None, raise_exc: Exception | None = None
+    ):
         client = MagicMock()
         if raise_exc:
             client.models.generate_content.side_effect = raise_exc
@@ -836,7 +864,9 @@ class TestExtractStatementWithGemini:
 
     def test_returns_statement_record_on_valid_json(self):
         client = self._mock_client(self._valid_payload())
-        result = extract_statement_with_gemini(client, "Your Amex Statement", "body text")
+        result = extract_statement_with_gemini(
+            client, "Your Amex Statement", "body text"
+        )
         assert isinstance(result, StatementRecord)
         assert result.company == "Amex"
         assert result.last_four == "9999"
@@ -880,7 +910,7 @@ class TestExtractStatementWithGemini:
 
     def test_normalises_date_format_in_extracted_record(self):
         payload = self._valid_payload()
-        payload["due_date"] = "08/01/2026"   # Gemini might return MM/DD/YYYY
+        payload["due_date"] = "08/01/2026"  # Gemini might return MM/DD/YYYY
         client = self._mock_client(payload)
         result = extract_statement_with_gemini(client, "Subject", "Body")
         assert result is not None
@@ -891,8 +921,8 @@ class TestExtractStatementWithGemini:
 # 13. setup_frozen_header — idempotency & structure
 # ===========================================================================
 
-class TestSetupFrozenHeader:
 
+class TestSetupFrozenHeader:
     def test_skips_when_a1_already_populated(self):
         sheets = MagicMock()
         sheets.spreadsheets().values().get().execute.return_value = {
@@ -955,8 +985,8 @@ class TestSetupFrozenHeader:
 # 14. setup_insights_tab — idempotency
 # ===========================================================================
 
-class TestSetupInsightsTab:
 
+class TestSetupInsightsTab:
     def test_skips_when_header_already_present(self):
         sheets = MagicMock()
         sheets.spreadsheets().values().get().execute.return_value = {
@@ -1001,16 +1031,17 @@ class TestSetupInsightsTab:
                             assert gp["frozenRowCount"] == 1
                             assert gp["frozenColumnCount"] == 3
                             found = True
-        assert found, "setup_insights_tab did not freeze 1 row and 3 columns on sheet 42"
-
+        assert found, (
+            "setup_insights_tab did not freeze 1 row and 3 columns on sheet 42"
+        )
 
 
 # ===========================================================================
 # 15. Constants & configuration
 # ===========================================================================
 
-class TestConstants:
 
+class TestConstants:
     def test_current_year_is_int(self):
         assert isinstance(CURRENT_YEAR, int)
 
@@ -1048,6 +1079,7 @@ class TestConstants:
 # ===========================================================================
 # 16. End-to-end deduplication integration
 # ===========================================================================
+
 
 class TestDeduplicationLogic:
     """
@@ -1090,18 +1122,22 @@ class TestDeduplicationLogic:
 # 17. Month routing logic
 # ===========================================================================
 
+
 class TestMonthRouting:
     """
     Validates that due_date correctly maps to the right month tab name,
     mirroring the routing logic used inside main().
     """
 
-    @pytest.mark.parametrize("due_date,expected_tab", [
-        ("2026-01-15", "January"),
-        ("2026-02-28", "February"),
-        ("2026-06-01", "June"),
-        ("2026-12-31", "December"),
-    ])
+    @pytest.mark.parametrize(
+        "due_date,expected_tab",
+        [
+            ("2026-01-15", "January"),
+            ("2026-02-28", "February"),
+            ("2026-06-01", "June"),
+            ("2026-12-31", "December"),
+        ],
+    )
     def test_due_date_routes_to_correct_month(self, due_date: str, expected_tab: str):
         due_dt = datetime.strptime(due_date, "%Y-%m-%d")
         tab = MONTH_NAMES[due_dt.month - 1]
@@ -1112,8 +1148,8 @@ class TestMonthRouting:
 # 18. mark_emails_read
 # ===========================================================================
 
-class TestMarkEmailsRead:
 
+class TestMarkEmailsRead:
     @patch("app.tools.get_gmail_service")
     def test_mark_emails_read_success(self, mock_get_gmail):
         gmail_service = MagicMock()
@@ -1126,11 +1162,7 @@ class TestMarkEmailsRead:
         assert res["status"] == "success"
         assert "Successfully marked 2" in res["message"]
         gmail_service.users().messages().batchModify.assert_called_once_with(
-            userId="me",
-            body={
-                "ids": message_ids,
-                "removeLabelIds": ["UNREAD"]
-            }
+            userId="me", body={"ids": message_ids, "removeLabelIds": ["UNREAD"]}
         )
 
     @patch("app.tools.get_gmail_service")
@@ -1145,8 +1177,8 @@ class TestMarkEmailsRead:
 # 19. process_new_statements (asynchronous)
 # ===========================================================================
 
-class TestProcessNewStatements:
 
+class TestProcessNewStatements:
     @pytest.mark.asyncio
     @patch("app.tools.get_credentials")
     @patch("app.tools.get_gmail_service")
@@ -1227,10 +1259,15 @@ class TestProcessNewStatements:
             }
         ]
         mock_get_meta.return_value = {}
-        mock_extract_gemini.return_value = _make_record(due_date="2026-07-15", balance=1234.56)
+        mock_extract_gemini.return_value = _make_record(
+            due_date="2026-07-15", balance=1234.56
+        )
         mock_ensure_tab.return_value = 101
         mock_seen_ids.return_value = set()
-        mock_mark_read.return_value = {"status": "success", "message": "Marked 1 email read"}
+        mock_mark_read.return_value = {
+            "status": "success",
+            "message": "Marked 1 email read",
+        }
 
         res = await process_new_statements()
 
@@ -1239,10 +1276,16 @@ class TestProcessNewStatements:
         assert res["inserted_count"] == 1
         assert "Processed 1 email" in res["message"]
 
-        mock_ensure_tab.assert_called_once_with(mock_sheets.return_value, mock_get_ss.return_value, "July", {})
-        mock_frozen.assert_called_once_with(mock_sheets.return_value, mock_get_ss.return_value, 101, "July", HEADER_ROW)
+        mock_ensure_tab.assert_called_once_with(
+            mock_sheets.return_value, mock_get_ss.return_value, "July", {}
+        )
+        mock_frozen.assert_called_once_with(
+            mock_sheets.return_value, mock_get_ss.return_value, 101, "July", HEADER_ROW
+        )
         mock_append.assert_called_once()
-        mock_sort.assert_called_once_with(mock_sheets.return_value, mock_get_ss.return_value, 101, "July")
+        mock_sort.assert_called_once_with(
+            mock_sheets.return_value, mock_get_ss.return_value, 101, "July"
+        )
         mock_mark_read.assert_called_once_with(["msg123"])
 
 
@@ -1250,8 +1293,8 @@ class TestProcessNewStatements:
 # 20. analyze_financial_data
 # ===========================================================================
 
-class TestAnalyzeFinancialData:
 
+class TestAnalyzeFinancialData:
     @patch("app.tools.get_sheets_service")
     @patch("app.tools.get_drive_service")
     @patch("app.tools.get_gemini_client")
@@ -1285,10 +1328,10 @@ class TestAnalyzeFinancialData:
                         genai_types.Part(
                             function_call=genai_types.FunctionCall(
                                 name="fetch_historical_data",
-                                args={"years": [2025, 2026]}
+                                args={"years": [2025, 2026]},
                             )
                         )
-                    ]
+                    ],
                 )
             )
         ]
@@ -1307,40 +1350,40 @@ class TestAnalyzeFinancialData:
                                     "observation": "Spike in July 2026",
                                     "severity": "Medium",
                                     "time_period_compared": "July 2025 vs July 2026",
-                                }
+                                },
                             )
                         )
-                    ]
+                    ],
                 )
             )
         ]
 
         response_3 = MagicMock()
         response_3.candidates = [
-            MagicMock(
-                content=genai_types.Content(
-                    role="model",
-                    parts=[]
-                )
-            )
+            MagicMock(content=genai_types.Content(role="model", parts=[]))
         ]
 
-        client.models.generate_content.side_effect = [response_1, response_2, response_3]
+        client.models.generate_content.side_effect = [
+            response_1,
+            response_2,
+            response_3,
+        ]
 
-        with patch("app.tools.fetch_historical_data_impl") as mock_fetch_impl, \
-             patch("app.tools.log_insight_to_sheet_impl") as mock_log_impl:
-
+        with (
+            patch("app.tools.fetch_historical_data_impl") as mock_fetch_impl,
+            patch("app.tools.log_insight_to_sheet_impl") as mock_log_impl,
+        ):
             mock_fetch_impl.return_value = {"2026": {"July": [100.0]}}
             mock_log_impl.return_value = {"status": "logged"}
 
             res = analyze_financial_data(2025, 1, 2026, 12)
 
             assert res["status"] == "success"
-            assert "Analysis complete for January 2025 → December 2026" in res["message"]
+            assert (
+                "Analysis complete for January 2025 → December 2026" in res["message"]
+            )
             assert len(res["logged_insights"]) == 1
             assert res["logged_insights"][0]["category"] == "SpendingSpike"
 
             assert client.models.generate_content.call_count == 3
             mock_setup_insights.assert_called_once()
-
-

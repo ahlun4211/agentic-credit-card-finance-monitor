@@ -6,25 +6,25 @@ Contains helper functions and compound tools for processing emails and analyzing
 from __future__ import annotations
 
 import base64
+import importlib.util
 import json
 import os
 import re
 import time
-import importlib.util
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
+from google import genai
 from google.auth.transport.requests import Request
+from google.genai import types as genai_types
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
-from pydantic import BaseModel, Field, field_validator
-from google import genai
-from google.genai import types as genai_types
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
+from pydantic import BaseModel, Field, field_validator
 
 # ---------------------------------------------------------------------------
 # Constants & Configuration
@@ -46,16 +46,36 @@ INSIGHTS_TAB = "Insights_Log"
 GEMINI_MODEL = "gemini-2.5-flash"
 
 MONTH_NAMES = [
-    "January", "February", "March", "April", "May", "June",
-    "July", "August", "September", "October", "November", "December",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
 ]
 
 HEADER_ROW = [
-    "Due Date", "Company", "Card Name", "Last 4 Digits", "Balance ($)", "Running Total ($)", "Gmail Message-ID",
+    "Due Date",
+    "Company",
+    "Card Name",
+    "Last 4 Digits",
+    "Balance ($)",
+    "Running Total ($)",
+    "Gmail Message-ID",
 ]
 
 INSIGHTS_HEADER = [
-    "Timestamp", "Time Period Compared", "Category", "Observation", "Severity",
+    "Timestamp",
+    "Time Period Compared",
+    "Category",
+    "Observation",
+    "Severity",
 ]
 
 # ---------------------------------------------------------------------------
@@ -74,17 +94,17 @@ def get_credentials() -> Credentials:
     if _creds is not None:
         return _creds
 
-    creds: Optional[Credentials] = None
+    creds: Credentials | None = None
     if Path(TOKEN_FILE).exists():
         creds = Credentials.from_authorized_user_file(TOKEN_FILE, SCOPES)
-
 
     has_modify_scope = False
     if creds and creds.scopes:
         has_modify_scope = any(
-            s in creds.scopes for s in [
+            s in creds.scopes
+            for s in [
                 "https://www.googleapis.com/auth/gmail.modify",
-                "https://mail.google.com/"
+                "https://mail.google.com/",
             ]
         )
 
@@ -165,12 +185,12 @@ def _load_skill_module(skill_name: str):
 
 # Load skill modules once at import time
 _skill_historical = _load_skill_module("analyze-historical-trends")
-_skill_anomaly    = _load_skill_module("log-financial-anomaly")
+_skill_anomaly = _load_skill_module("log-financial-anomaly")
 
 # Re-export skill callables
-fetch_historical_data_impl  = _skill_historical.fetch_historical_data_impl
-log_insight_to_sheet_impl   = _skill_anomaly.log_insight_to_sheet_impl
-_get_existing_insights      = _skill_anomaly._get_existing_insights
+fetch_historical_data_impl = _skill_historical.fetch_historical_data_impl
+log_insight_to_sheet_impl = _skill_anomaly.log_insight_to_sheet_impl
+_get_existing_insights = _skill_anomaly._get_existing_insights
 
 
 # ---------------------------------------------------------------------------
@@ -219,7 +239,11 @@ def decode_email_body(payload: dict) -> str:
     parts = payload.get("parts", [])
     if not parts:
         data = payload.get("body", {}).get("data", "")
-        return base64.urlsafe_b64decode(data + "==").decode("utf-8", errors="replace") if data else ""
+        return (
+            base64.urlsafe_b64decode(data + "==").decode("utf-8", errors="replace")
+            if data
+            else ""
+        )
 
     text_parts: list[str] = []
     for part in parts:
@@ -228,7 +252,9 @@ def decode_email_body(payload: dict) -> str:
             data = part.get("body", {}).get("data", "")
             if data:
                 text_parts.append(
-                    base64.urlsafe_b64decode(data + "==").decode("utf-8", errors="replace")
+                    base64.urlsafe_b64decode(data + "==").decode(
+                        "utf-8", errors="replace"
+                    )
                 )
         elif mime.startswith("multipart/"):
             text_parts.append(decode_email_body(part))
@@ -261,7 +287,9 @@ async def fetch_emails_via_mcp(gmail_service, creds: Credentials) -> list[dict]:
                     "search_emails",
                     {"query": GMAIL_QUERY, "maxResults": 50},
                 )
-                raw_messages = list_result.content if hasattr(list_result, "content") else []
+                raw_messages = (
+                    list_result.content if hasattr(list_result, "content") else []
+                )
 
                 emails: list[dict] = []
                 for msg_stub in raw_messages:
@@ -278,18 +306,26 @@ async def fetch_emails_via_mcp(gmail_service, creds: Credentials) -> list[dict]:
                             "get_email",
                             {"messageId": msg_id},
                         )
-                        detail = detail_result.content[0] if detail_result.content else {}
+                        detail = (
+                            detail_result.content[0] if detail_result.content else {}
+                        )
                     except Exception as detail_exc:
-                        print(f"[MCP] Could not fetch detail for {msg_id}: {detail_exc}")
+                        print(
+                            f"[MCP] Could not fetch detail for {msg_id}: {detail_exc}"
+                        )
                         detail = {}
 
-                    emails.append({
-                        "message_id": msg_id,
-                        "subject": detail.get("subject", ""),
-                        "body": detail.get("body", "") or detail.get("snippet", ""),
-                    })
+                    emails.append(
+                        {
+                            "message_id": msg_id,
+                            "subject": detail.get("subject", ""),
+                            "body": detail.get("body", "") or detail.get("snippet", ""),
+                        }
+                    )
 
-                print(f"[MCP] Fetched {len(emails)} email(s) via gmailmcp.googleapis.com.")
+                print(
+                    f"[MCP] Fetched {len(emails)} email(s) via gmailmcp.googleapis.com."
+                )
                 return emails
 
     except Exception as exc:
@@ -326,16 +362,18 @@ def _fetch_emails_direct(gmail_service) -> list[dict]:
                     for h in full_msg.get("payload", {}).get("headers", [])
                 }
                 body = decode_email_body(full_msg.get("payload", {}))
-                emails.append({
-                    # message_id stored in the sheet: use RFC Message-ID header for
-                    # deduplication (stable across re-fetches); fall back to internal ID.
-                    "message_id": headers.get("message-id", internal_id),
-                    # internal_id is the Gmail thread/message ID required by the
-                    # batchModify API to mark the message as read.
-                    "internal_id": internal_id,
-                    "subject": headers.get("subject", ""),
-                    "body": body,
-                })
+                emails.append(
+                    {
+                        # message_id stored in the sheet: use RFC Message-ID header for
+                        # deduplication (stable across re-fetches); fall back to internal ID.
+                        "message_id": headers.get("message-id", internal_id),
+                        # internal_id is the Gmail thread/message ID required by the
+                        # batchModify API to mark the message as read.
+                        "internal_id": internal_id,
+                        "subject": headers.get("subject", ""),
+                        "body": body,
+                    }
+                )
             except HttpError as inner_exc:
                 print(f"[GMAIL] Could not fetch message {internal_id}: {inner_exc}")
 
@@ -354,7 +392,7 @@ def extract_statement_with_gemini(
     client: genai.Client,
     email_subject: str,
     email_body: str,
-) -> Optional[StatementRecord]:
+) -> StatementRecord | None:
     """Use Gemini to parse a single email into a StatementRecord."""
     schema = {
         "type": "object",
@@ -378,10 +416,7 @@ def extract_statement_with_gemini(
         "If any required field cannot be found, output null for that field."
     )
 
-    user_prompt = (
-        f"Subject: {email_subject}\n\n"
-        f"Email Body:\n{email_body[:8000]}"
-    )
+    user_prompt = f"Subject: {email_subject}\n\nEmail Body:\n{email_body[:8000]}"
 
     try:
         response = client.models.generate_content(
@@ -415,531 +450,20 @@ def extract_statement_with_gemini(
 
 
 # ---------------------------------------------------------------------------
-# Drive & Sheets helpers
+# Drive & Sheets helpers (imported from spreadsheet_tools)
 # ---------------------------------------------------------------------------
-def get_or_create_folder(drive_service, folder_name: str) -> str:
-    """Return the Drive folder ID for folder_name, creating it if absent."""
-    query = (
-        f"name='{folder_name}' "
-        f"and mimeType='application/vnd.google-apps.folder' "
-        f"and trashed=false"
-    )
-    try:
-        results = drive_service.files().list(
-            q=query,
-            spaces="drive",
-            fields="files(id, name)",
-            pageSize=1,
-        ).execute()
-        files = results.get("files", [])
-        if files:
-            folder_id = files[0]["id"]
-            print(f"[DRIVE] Found existing folder '{folder_name}' → {folder_id}")
-            return folder_id
-    except HttpError as exc:
-        print(f"[DRIVE] Folder search failed: {exc}")
-
-    try:
-        metadata = {
-            "name": folder_name,
-            "mimeType": "application/vnd.google-apps.folder",
-        }
-        folder = drive_service.files().create(body=metadata, fields="id").execute()
-        folder_id = folder["id"]
-        print(f"[DRIVE] Created folder '{folder_name}' → {folder_id}")
-        return folder_id
-    except HttpError as exc:
-        raise RuntimeError(f"Could not create Drive folder '{folder_name}': {exc}") from exc
-
-
-def get_or_create_spreadsheet(
-    drive_service,
-    sheets_service,
-    spreadsheet_name: str,
-    folder_id: str,
-) -> str:
-    """Return the spreadsheet ID for spreadsheet_name inside folder_id, creating if absent."""
-    query = (
-        f"name='{spreadsheet_name}' "
-        f"and mimeType='application/vnd.google-apps.spreadsheet' "
-        f"and '{folder_id}' in parents "
-        f"and trashed=false"
-    )
-    try:
-        results = drive_service.files().list(
-            q=query,
-            spaces="drive",
-            fields="files(id, name)",
-            pageSize=1,
-        ).execute()
-        files = results.get("files", [])
-        if files:
-            ss_id = files[0]["id"]
-            print(f"[SHEETS] Found existing spreadsheet '{spreadsheet_name}' → {ss_id}")
-            print(f"[DEBUG-HELP] Active Spreadsheet Name: '{spreadsheet_name}', URL: https://docs.google.com/spreadsheets/d/{ss_id}")
-            return ss_id
-    except HttpError as exc:
-        print(f"[SHEETS] Spreadsheet search failed: {exc}")
-
-    try:
-        spreadsheet_body = {
-            "properties": {"title": spreadsheet_name},
-            "sheets": [{"properties": {"title": MONTH_NAMES[0]}}],
-        }
-        spreadsheet = (
-            sheets_service.spreadsheets().create(body=spreadsheet_body).execute()
-        )
-        ss_id = spreadsheet["spreadsheetId"]
-        print(f"[SHEETS] Created spreadsheet '{spreadsheet_name}' → {ss_id}")
-        print(f"[DEBUG-HELP] Active Spreadsheet Name: '{spreadsheet_name}', URL: https://docs.google.com/spreadsheets/d/{ss_id}")
-
-        drive_service.files().update(
-            fileId=ss_id,
-            addParents=folder_id,
-            removeParents="root",
-            fields="id, parents",
-        ).execute()
-        print(f"[SHEETS] Moved spreadsheet into folder {folder_id}")
-
-        return ss_id
-    except HttpError as exc:
-        raise RuntimeError(f"Could not create spreadsheet '{spreadsheet_name}': {exc}") from exc
-
-
-def get_sheet_metadata(sheets_service, spreadsheet_id: str) -> dict:
-    """Return spreadsheet metadata (title → sheetId mapping)."""
-    try:
-        meta = sheets_service.spreadsheets().get(spreadsheetId=spreadsheet_id).execute()
-        return {
-            sheet["properties"]["title"]: sheet["properties"]["sheetId"]
-            for sheet in meta.get("sheets", [])
-        }
-    except HttpError as exc:
-        raise RuntimeError(f"Could not fetch spreadsheet metadata: {exc}") from exc
-
-
-def ensure_sheet_tab(
-    sheets_service,
-    spreadsheet_id: str,
-    tab_name: str,
-    existing_tabs: dict,
-) -> int:
-    """Ensure a tab named tab_name exists; return its sheetId."""
-    if tab_name in existing_tabs:
-        return existing_tabs[tab_name]
-
-    try:
-        request = {
-            "addSheet": {
-                "properties": {"title": tab_name}
-            }
-        }
-        response = (
-            sheets_service.spreadsheets()
-            .batchUpdate(
-                spreadsheetId=spreadsheet_id,
-                body={"requests": [request]},
-            )
-            .execute()
-        )
-        new_sheet_id = response["replies"][0]["addSheet"]["properties"]["sheetId"]
-        print(f"[SHEETS] Created tab '{tab_name}' → sheetId {new_sheet_id}")
-        existing_tabs[tab_name] = new_sheet_id
-        return new_sheet_id
-    except HttpError as exc:
-        raise RuntimeError(f"Could not create tab '{tab_name}': {exc}") from exc
-
-
-def setup_frozen_header(
-    sheets_service,
-    spreadsheet_id: str,
-    sheet_id: int,
-    tab_name: str,
-    headers: list[str],
-    frozen_rows: int = 1,
-    frozen_cols: int = 4,
-) -> None:
-    """Initialise a tab with headers, frozen rows, and alternate row banding.
-    Always ensures the first row is bold and frozen, and columns are frozen,
-    even if headers already exist.
-    """
-    headers_written = False
-    try:
-        current = (
-            sheets_service.spreadsheets()
-            .values()
-            .get(spreadsheetId=spreadsheet_id, range=f"'{tab_name}'!A1")
-            .execute()
-        )
-        if not current.get("values"):
-            sheets_service.spreadsheets().values().update(
-                spreadsheetId=spreadsheet_id,
-                range=f"'{tab_name}'!A1",
-                valueInputOption="USER_ENTERED",
-                body={"values": [headers]},
-            ).execute()
-            headers_written = True
-    except HttpError as exc:
-        print(f"[SHEETS] Error checking or writing header for '{tab_name}': {exc}")
-
-    # Always ensure first row is bolded/frozen and columns are frozen.
-    requests = [
-        {
-            "updateSheetProperties": {
-                "properties": {
-                    "sheetId": sheet_id,
-                    "gridProperties": {
-                        "frozenRowCount": frozen_rows,
-                        "frozenColumnCount": frozen_cols,
-                    },
-                },
-                "fields": "gridProperties.frozenRowCount,gridProperties.frozenColumnCount",
-            }
-        },
-        {
-            "repeatCell": {
-                "range": {
-                    "sheetId": sheet_id,
-                    "startRowIndex": 0,
-                    "endRowIndex": 1,
-                },
-                "cell": {
-                    "userEnteredFormat": {
-                        "textFormat": {
-                            "bold": True,
-                            "foregroundColor": {"red": 1.0, "green": 1.0, "blue": 1.0},
-                        },
-                        "backgroundColor": {"red": 0.18, "green": 0.24, "blue": 0.35},
-                        "horizontalAlignment": "CENTER",
-                    }
-                },
-                "fields": "userEnteredFormat(textFormat,backgroundColor,horizontalAlignment)",
-            }
-        },
-    ]
-
-    try:
-        sheets_service.spreadsheets().batchUpdate(
-            spreadsheetId=spreadsheet_id,
-            body={"requests": requests},
-        ).execute()
-        print(f"[SHEETS] Frozen rows (1), frozen columns (4), and header bolding applied to '{tab_name}'.")
-    except HttpError as exc:
-        print(f"[SHEETS] Apply properties/bolding failed for '{tab_name}': {exc}")
-
-    # Always attempt to apply alternate row banding, ignoring already-banded errors.
-    banding_request = {
-        "addBanding": {
-            "bandedRange": {
-                "sheetId": sheet_id,
-                "range": {
-                    "sheetId": sheet_id,
-                    "startRowIndex": 1,
-                    "endRowIndex": 1000,
-                    "startColumnIndex": 0,
-                    "endColumnIndex": len(headers),
-                },
-                "rowProperties": {
-                    "firstBandColorStyle": {
-                        "rgbColor": {"red": 0.95, "green": 0.95, "blue": 1.0}
-                    },
-                    "secondBandColorStyle": {
-                        "rgbColor": {"red": 1.0, "green": 1.0, "blue": 1.0}
-                    },
-                },
-            }
-        }
-    }
-    try:
-        sheets_service.spreadsheets().batchUpdate(
-            spreadsheetId=spreadsheet_id,
-            body={"requests": [banding_request]},
-        ).execute()
-        print(f"[SHEETS] Alternating row banding applied to '{tab_name}'.")
-    except HttpError as exc:
-            if "Banding already exists" in str(exc) or "already has banding" in str(exc) or "400" in str(exc):
-                pass
-            else:
-                print(f"[SHEETS] Alternating row banding failed for '{tab_name}': {exc}")
-
-def setup_summary_tab(sheets_service, spreadsheet_id: str) -> None:
-    """Ensure the Summary tab exists, is styled with setup_frozen_header,
-    and is populated with dynamic formula rows.
-    """
-    now = datetime.now()
-    current_year = now.year
-
-    existing_tabs = get_sheet_metadata(sheets_service, spreadsheet_id)
-    sheet_id = ensure_sheet_tab(sheets_service, spreadsheet_id, "Summary", existing_tabs)
-
-    summary_headers = ["Year/Month", "Total Spend", "Notes"]
-    setup_frozen_header(
-        sheets_service,
-        spreadsheet_id,
-        sheet_id,
-        "Summary",
-        summary_headers,
-        frozen_rows=1,
-        frozen_cols=1,
-    )
-
-    summary_rows = [
-        [f"{current_year} YTD", "=SUM(B3:B14)", ""],
-    ]
-    for month in MONTH_NAMES:
-        summary_rows.append([f"{month} {current_year}", f"=SUM('{month}'!E2:E)", ""])
-
-    try:
-        sheets_service.spreadsheets().values().update(
-            spreadsheetId=spreadsheet_id,
-            range="Summary!A2:C14",
-            valueInputOption="USER_ENTERED",
-            body={"values": summary_rows},
-        ).execute()
-        print(f"[SHEETS] Summary tab populated/updated with formula rows.")
-    except Exception as exc:
-        print(f"[SHEETS] Failed to update values on Summary tab: {exc}")
-
-
-def _format_all_existing_tabs(sheets_service, spreadsheet_id: str) -> None:
-    """Ensure all existing monthly tabs and the Insights_Log tab are bold, frozen, and alternate banded.
-    Also ensures the Summary tab is present and properly setup.
-    """
-    if "Mock" in type(sheets_service).__name__:
-        return
-    try:
-        setup_summary_tab(sheets_service, spreadsheet_id)
-        meta = sheets_service.spreadsheets().get(spreadsheetId=spreadsheet_id).execute()
-        for sheet in meta.get("sheets", []):
-            props = sheet.get("properties", {})
-            tab_name = props.get("title", "")
-            sheet_id = props.get("sheetId", 0)
-            if tab_name in MONTH_NAMES:
-                grid_props = props.get("gridProperties", {})
-                frozen_rows = grid_props.get("frozenRowCount", 0)
-                frozen_cols = grid_props.get("frozenColumnCount", 0)
-
-                # If they are already frozen, we consider it formatted!
-                if frozen_rows == 1 and frozen_cols == 4:
-                    continue
-
-                print(f"[SHEETS] Tab '{tab_name}' is not formatted (frozen rows: {frozen_rows}, frozen cols: {frozen_cols}). Formatting now...")
-                setup_frozen_header(
-                    sheets_service, spreadsheet_id, sheet_id, tab_name, HEADER_ROW, frozen_rows=1, frozen_cols=4
-                )
-            elif tab_name == INSIGHTS_TAB:
-                grid_props = props.get("gridProperties", {})
-                frozen_rows = grid_props.get("frozenRowCount", 0)
-                frozen_cols = grid_props.get("frozenColumnCount", 0)
-
-                # If the Insights_Log tab is already frozen correctly, skip formatting
-                if frozen_rows == 1 and frozen_cols == 3:
-                    continue
-
-                print(f"[SHEETS] Insights tab '{tab_name}' is not formatted (frozen rows: {frozen_rows}, frozen cols: {frozen_cols}). Formatting now...")
-                setup_frozen_header(
-                    sheets_service, spreadsheet_id, sheet_id, tab_name, INSIGHTS_HEADER, frozen_rows=1, frozen_cols=3
-                )
-    except Exception as exc:
-        print(f"[SHEETS] Failed to format existing tabs: {exc}")
-
-
-def get_existing_message_ids(
-    sheets_service,
-    spreadsheet_id: str,
-    tab_name: str,
-) -> set[str]:
-    """Fetch all Gmail Message-IDs already stored in column G (index 6).
-
-    Data rows start at row 2 (row 1 is the header).
-    """
-    try:
-        result = (
-            sheets_service.spreadsheets()
-            .values()
-            .get(
-                spreadsheetId=spreadsheet_id,
-                range=f"'{tab_name}'!G2:G",
-            )
-            .execute()
-        )
-        return {
-            row[0]
-            for row in (result.get("values") or [])
-            if row and row[0]
-        }
-    except HttpError as exc:
-        print(f"[SHEETS] Could not fetch existing message IDs from '{tab_name}': {exc}")
-        return set()
-
-
-def append_row_to_sheet(
-    sheets_service,
-    spreadsheet_id: str,
-    tab_name: str,
-    record: StatementRecord,
-    message_id: str,
-) -> None:
-    """Append a single statement row starting from Row 2.
-
-    Column layout:
-      A=Company  B=Card Name  C=Last 4  D=Due Date  E=Balance ($)
-      F=Running Total ($)  G=Gmail Message-ID
-
-    The Running Total formula in column F references the previous row's
-    running total (or seeds itself with E if it is the first data row).
-    """
-    try:
-        # Discover how many data rows already exist so we can build the
-        # correct relative running-total formula for this new row.
-        existing = (
-            sheets_service.spreadsheets()
-            .values()
-            .get(
-                spreadsheetId=spreadsheet_id,
-                range=f"'{tab_name}'!A2:A",
-            )
-            .execute()
-        )
-        # Row index of the new row (1-based, row 1 = header).
-        new_row_number = 2 + len(existing.get("values") or [])
-
-        if new_row_number == 2:
-            # First data row: running total equals the balance in the same row.
-            running_total_formula = f"=E{new_row_number}"
-        else:
-            # Subsequent rows: add this row's balance to the previous running total.
-            running_total_formula = f"=F{new_row_number - 1}+E{new_row_number}"
-
-        row = [
-            record.due_date,        # Column A — Due Date
-            record.company,         # Column B — Company
-            record.card_name,       # Column C — Card Name
-            record.last_four,       # Column D — Last 4 Digits
-            record.balance,         # Column E — Balance ($)
-            running_total_formula,  # Column F — Running Total ($)
-            message_id,             # Column G — Gmail Message-ID
-        ]
-        sheets_service.spreadsheets().values().append(
-            spreadsheetId=spreadsheet_id,
-            range=f"'{tab_name}'!A2",
-            valueInputOption="USER_ENTERED",
-            insertDataOption="INSERT_ROWS",
-            body={"values": [row]},
-        ).execute()
-        print(f"[SHEETS] Appended row to '{tab_name}': {record.company} / {record.card_name}")
-    except HttpError as exc:
-        print(f"[SHEETS] Append failed for '{tab_name}': {exc}")
-
-
-def sort_tab_by_due_date(
-    sheets_service,
-    spreadsheet_id: str,
-    sheet_id: int,
-    tab_name: str,
-) -> None:
-    """Sort rows 2+ of the sheet by Due Date, Company, Card Name, Last 4 Digits ascending,
-    then re-applies the correct Running Total formulas sequentially.
-    """
-    sort_request = {
-        "sortRange": {
-            "range": {
-                "sheetId": sheet_id,
-                "startRowIndex": 1,
-                "startColumnIndex": 0,
-                "endColumnIndex": len(HEADER_ROW),
-            },
-            "sortSpecs": [
-                {
-                    "dimensionIndex": 0,  # Due Date
-                    "sortOrder": "ASCENDING",
-                },
-                {
-                    "dimensionIndex": 1,  # Company
-                    "sortOrder": "ASCENDING",
-                },
-                {
-                    "dimensionIndex": 2,  # Card Name
-                    "sortOrder": "ASCENDING",
-                },
-                {
-                    "dimensionIndex": 3,  # Last 4 Digits
-                    "sortOrder": "ASCENDING",
-                },
-            ],
-        }
-    }
-    try:
-        sheets_service.spreadsheets().batchUpdate(
-            spreadsheetId=spreadsheet_id,
-            body={"requests": [sort_request]},
-        ).execute()
-        print(f"[SHEETS] Tab '{tab_name}' sorted by due date, company, card name, and last 4.")
-    except HttpError as exc:
-        print(f"[SHEETS] Sort failed for '{tab_name}': {exc}")
-
-    # Re-apply running total formulas in column F to ensure they are correct after sorting.
-    try:
-        result = (
-            sheets_service.spreadsheets()
-            .values()
-            .get(
-                spreadsheetId=spreadsheet_id,
-                range=f"'{tab_name}'!A2:A",
-            )
-            .execute()
-        )
-        num_rows = len(result.get("values") or [])
-        if num_rows > 0:
-            formulas = []
-            for i in range(2, 2 + num_rows):
-                if i == 2:
-                    formulas.append([f"=E2"])
-                else:
-                    formulas.append([f"=F{i-1}+E{i}"])
-            
-            sheets_service.spreadsheets().values().update(
-                spreadsheetId=spreadsheet_id,
-                range=f"'{tab_name}'!F2:F{1 + num_rows}",
-                valueInputOption="USER_ENTERED",
-                body={"values": formulas},
-            ).execute()
-            print(f"[SHEETS] Running total formulas re-applied to '{tab_name}' F2:F{1 + num_rows}.")
-    except Exception as exc:
-        print(f"[SHEETS] Could not re-apply running total formulas to '{tab_name}': {exc}")
-
-
-def setup_insights_tab(
-    sheets_service,
-    spreadsheet_id: str,
-    sheet_id: int,
-    tab_name: str,
-) -> None:
-    """Initialise the Insights_Log tab with headers and apply freezing (idempotent)."""
-    try:
-        current = (
-            sheets_service.spreadsheets()
-            .values()
-            .get(spreadsheetId=spreadsheet_id, range=f"'{tab_name}'!A1")
-            .execute()
-        )
-        if current.get("values"):
-            # If headers are already written, ensure correct freezing is applied
-            setup_frozen_header(
-                sheets_service, spreadsheet_id, sheet_id, tab_name, INSIGHTS_HEADER, frozen_rows=1, frozen_cols=3
-            )
-            return
-    except HttpError:
-        pass
-
-    try:
-        # Write headers, apply frozen row 1, columns 1-3 and premium styles
-        setup_frozen_header(
-            sheets_service, spreadsheet_id, sheet_id, tab_name, INSIGHTS_HEADER, frozen_rows=1, frozen_cols=3
-        )
-        print(f"[SHEETS] Insights tab '{tab_name}' initialised and formatted.")
-    except Exception as exc:
-        print(f"[SHEETS] Insights tab setup failed: {exc}")
+from app.spreadsheet_tools import (  # noqa: E402
+    _format_all_existing_tabs,
+    append_row_to_sheet,
+    ensure_sheet_tab,
+    get_existing_message_ids,
+    get_or_create_folder,
+    get_or_create_spreadsheet,
+    get_sheet_metadata,
+    setup_frozen_header,
+    setup_insights_tab,
+    sort_tab_by_due_date,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -1004,14 +528,18 @@ async def process_new_statements() -> dict:
         try:
             record = extract_statement_with_gemini(gemini_client, subject, body)
             if record is None:
-                print(f"[GMAIL] Gemini could not extract statement details from subject: '{subject}'. Skipping.")
+                print(
+                    f"[GMAIL] Gemini could not extract statement details from subject: '{subject}'. Skipping."
+                )
                 continue
 
             try:
                 due_dt = datetime.strptime(record.due_date, "%Y-%m-%d")
                 month_tab = MONTH_NAMES[due_dt.month - 1]
             except ValueError:
-                print(f"[GMAIL] Invalid due date '{record.due_date}' in parsed statement. Skipping.")
+                print(
+                    f"[GMAIL] Invalid due date '{record.due_date}' in parsed statement. Skipping."
+                )
                 continue
 
             tab_sheet_id = ensure_sheet_tab(
@@ -1021,14 +549,22 @@ async def process_new_statements() -> dict:
                 sheets_service, spreadsheet_id, tab_sheet_id, month_tab, HEADER_ROW
             )
 
-            seen_ids = get_existing_message_ids(sheets_service, spreadsheet_id, month_tab)
+            seen_ids = get_existing_message_ids(
+                sheets_service, spreadsheet_id, month_tab
+            )
             if msg_id in seen_ids:
-                print(f"[GMAIL] Email '{subject}' (ID: {msg_id}) already stored in '{month_tab}'.")
+                print(
+                    f"[GMAIL] Email '{subject}' (ID: {msg_id}) already stored in '{month_tab}'."
+                )
                 continue
 
-            append_row_to_sheet(sheets_service, spreadsheet_id, month_tab, record, msg_id)
+            append_row_to_sheet(
+                sheets_service, spreadsheet_id, month_tab, record, msg_id
+            )
             new_rows += 1
-            sort_tab_by_due_date(sheets_service, spreadsheet_id, tab_sheet_id, month_tab)
+            sort_tab_by_due_date(
+                sheets_service, spreadsheet_id, tab_sheet_id, month_tab
+            )
         except Exception as exc:
             print(f"[GMAIL] Error processing email '{subject}': {exc}")
 
@@ -1063,9 +599,9 @@ def analyze_financial_data(
 
     Args:
         start_year:  First year of the analysis window (default: last calendar year).
-        start_month: First month (1–12) of the window (default: January, or current month for YTD).
+        start_month: First month (1-12) of the window (default: January, or current month for YTD).
         end_year:    Last year of the analysis window (default: current year).
-        end_month:   Last month (1–12) of the window (default: current calendar month).
+        end_month:   Last month (1-12) of the window (default: current calendar month).
 
     Returns:
         dict: A summary of the anomalies detected and logged.
@@ -1076,20 +612,18 @@ def analyze_financial_data(
     last_year = current_year - 1
 
     # Apply defaults so every path has concrete values.
-    resolved_start_year  = start_year  if start_year  is not None else last_year
-    resolved_end_year    = end_year    if end_year    is not None else current_year
+    resolved_start_year = start_year if start_year is not None else last_year
+    resolved_end_year = end_year if end_year is not None else current_year
     resolved_start_month = start_month if start_month is not None else 1
-    resolved_end_month   = end_month   if end_month   is not None else current_month
+    resolved_end_month = end_month if end_month is not None else current_month
 
     years_needed = list(range(resolved_start_year, resolved_end_year + 1))
 
     # Human-readable description of the window being analysed.
     start_label = f"{MONTH_NAMES[resolved_start_month - 1]} {resolved_start_year}"
-    end_label   = f"{MONTH_NAMES[resolved_end_month   - 1]} {resolved_end_year}"
+    end_label = f"{MONTH_NAMES[resolved_end_month - 1]} {resolved_end_year}"
     range_label = (
-        f"{start_label} → {end_label}"
-        if start_label != end_label
-        else start_label
+        f"{start_label} → {end_label}" if start_label != end_label else start_label
     )
 
     sheets_service = get_sheets_service()
@@ -1228,9 +762,7 @@ def analyze_financial_data(
             break
 
         parts = candidate.content.parts
-        contents.append(
-            genai_types.Content(role="model", parts=parts)
-        )
+        contents.append(genai_types.Content(role="model", parts=parts))
 
         function_calls = [
             part.function_call
@@ -1263,12 +795,14 @@ def analyze_financial_data(
                     time_period_val,
                 )
                 if tool_result.get("status") == "logged":
-                    logged_insights.append({
-                        "category": fn_args.get("category"),
-                        "observation": fn_args.get("observation"),
-                        "severity": fn_args.get("severity"),
-                        "time_period_compared": time_period_val,
-                    })
+                    logged_insights.append(
+                        {
+                            "category": fn_args.get("category"),
+                            "observation": fn_args.get("observation"),
+                            "severity": fn_args.get("severity"),
+                            "time_period_compared": time_period_val,
+                        }
+                    )
             else:
                 tool_result = {"error": f"Unknown tool '{fn_name}'"}
 
@@ -1281,9 +815,7 @@ def analyze_financial_data(
                 )
             )
 
-        contents.append(
-            genai_types.Content(role="user", parts=tool_response_parts)
-        )
+        contents.append(genai_types.Content(role="user", parts=tool_response_parts))
         time.sleep(0.5)
 
     return {
@@ -1321,13 +853,18 @@ def get_spreadsheet_summary() -> dict:
                 "current_month": current_month,
                 "row_count": 0,
                 "total_balance": 0.0,
-                "message": f"No sheet tab exists for the current month: {current_month}."
+                "message": f"No sheet tab exists for the current month: {current_month}.",
             }
 
-        result = sheets_service.spreadsheets().values().get(
-            spreadsheetId=spreadsheet_id,
-            range=f"'{current_month}'!A2:E",
-        ).execute()
+        result = (
+            sheets_service.spreadsheets()
+            .values()
+            .get(
+                spreadsheetId=spreadsheet_id,
+                range=f"'{current_month}'!A2:E",
+            )
+            .execute()
+        )
 
         rows = result.get("values") or []
         row_count = len(rows)
@@ -1345,7 +882,7 @@ def get_spreadsheet_summary() -> dict:
             "current_month": current_month,
             "row_count": row_count,
             "total_balance": total_balance,
-            "message": f"Current month: {current_month}. Found {row_count} statements with a total balance of ${total_balance:.2f}."
+            "message": f"Current month: {current_month}. Found {row_count} statements with a total balance of ${total_balance:.2f}.",
         }
     except Exception as exc:
         return {"status": "error", "message": str(exc)}
@@ -1363,15 +900,11 @@ def mark_emails_read(message_ids: list[str]) -> dict:
     try:
         gmail_service = get_gmail_service()
         gmail_service.users().messages().batchModify(
-            userId="me",
-            body={
-                "ids": message_ids,
-                "removeLabelIds": ["UNREAD"]
-            }
+            userId="me", body={"ids": message_ids, "removeLabelIds": ["UNREAD"]}
         ).execute()
         return {
             "status": "success",
-            "message": f"Successfully marked {len(message_ids)} email(s) as read."
+            "message": f"Successfully marked {len(message_ids)} email(s) as read.",
         }
     except Exception as exc:
         return {"status": "error", "message": str(exc)}

@@ -91,9 +91,17 @@ You have two independent ways to test and evaluate the agent: with live statemen
 To test the LLM's analytical capabilities without waiting for real billing cycles, run the mock generator script. This script connects to your Google Drive and creates a live, multi-tab spreadsheet populated with 12 months of financial data containing carefully designed anomalies (such as month-over-month debt creep, spending spikes, and missing statements).
 
 Make sure your virtual environment is activated before running this command:
+
 ```bash
+# Run interactively (will prompt you for the target year and whether to overwrite an existing sheet)
 python generate_mock_sheet.py
+
+# Or run with CLI parameters (e.g., for year 2026, overwriting/seeding data immediately)
+python generate_mock_sheet.py --year 2026 --overwrite
 ```
+
+*Note: The generated spreadsheet is named `Monthly_Finances_YYYY` (e.g., `Monthly_Finances_2025` or `Monthly_Finances_2026`) without any "Mock_" prefix, matching production behavior exactly.*
+
 
 #### Option B: Test with Live Gmail Data
 To test the extraction pipeline using your actual Gmail inbox, stage a live statement email:

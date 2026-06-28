@@ -14,8 +14,8 @@
 
 import os
 from datetime import datetime
-import google.auth
 
+import google.auth
 from google.adk.agents import Agent
 from google.adk.apps import App
 from google.adk.models import Gemini
@@ -66,7 +66,7 @@ You have two primary capabilities:
    anomalies, compare balances, or find trends, call analyze_financial_data.
 
    The tool accepts four optional parameters: start_year, start_month,
-   end_year, end_month (all integers, months are 1–12). Choose them based
+   end_year, end_month (all integers, months are 1-12). Choose them based
    on what the user asks:
 
    • Default / no specific range → call with no arguments. The tool will

@@ -86,27 +86,34 @@ echo -e "  configure the OAuth Consent Screen for your project."
 echo ""
 echo -e "  ${BOLD}${CYAN}https://console.cloud.google.com/apis/credentials/consent?project=${PROJECT_ID}${RESET}"
 echo ""
-echo -e "  Follow these steps on that page:"
-echo -e "   1. Select ${BOLD}External${RESET} user type → click ${BOLD}Create${RESET}."
-echo -e "   2. Fill in ${BOLD}App name${RESET} (e.g. 'Finance Monitor') and your email."
-echo -e "   3. Click ${BOLD}Save and Continue${RESET} through all sections."
-echo -e "   4. On the ${BOLD}Test users${RESET} page, add the Gmail address"
-echo -e "      that holds your 'Project-Statements' emails."
-echo ""
-echo -e "  ${YELLOW}[IMPORTANT]${RESET} Add yourself as an OAuth Test User"
-echo -e "  ──────────────────────────────────────────────────────────"
-echo -e "  While the consent screen is in Testing mode (the default), Google"
-echo -e "  blocks sign-in for any account that has not been explicitly allowlisted"
-echo -e "  — including your own. You will see an \"Access blocked\" error if you"
-echo -e "  skip this step."
-echo ""
-echo -e "  ${BOLD}${CYAN}https://console.cloud.google.com/auth/audience?project=${PROJECT_ID}${RESET}"
-echo ""
-echo -e "   1. Click the ${BOLD}Audience${RESET} tab (or 'Test Users' section)."
-echo -e "   2. Under ${BOLD}Test users${RESET}, click ${BOLD}+ ADD USERS${RESET}."
-echo -e "   3. Enter your Gmail address and click ${BOLD}Save${RESET}."
-echo -e "   4. ${YELLOW}Wait 1–2 minutes${RESET} for the change to propagate before"
-echo -e "      running the agent for the first time."
+echo -e "  Follow these steps on that page:
+   1. Select ${BOLD}External${RESET} user type → click ${BOLD}Create${RESET}.
+   2. Fill in ${BOLD}App name${RESET} (e.g. 'Finance Monitor') and your support/contact email addresses.
+   3. On the ${BOLD}Scopes${RESET} step:
+      - Click ${BOLD}ADD OR REMOVE SCOPES${RESET}.
+      - In the table or filter, search/add the following required scopes:
+        • ${YELLOW}https://www.googleapis.com/auth/gmail.modify${RESET}  (Allows fetching/marking statement emails)
+        • ${YELLOW}https://www.googleapis.com/auth/spreadsheets${RESET}  (Allows updating your budget spreadsheets)
+        • ${YELLOW}https://www.googleapis.com/auth/drive.file${RESET}     (Allows creating and moving files/folders)
+      - Scroll down and click ${BOLD}Update${RESET} to save them.
+   4. Click ${BOLD}Save and Continue${RESET}.
+   5. On the ${BOLD}Test users${RESET} page, add the Gmail address
+      that holds your 'Project-Statements' emails.
+
+  ${YELLOW}[IMPORTANT]${RESET} Add yourself as an OAuth Test User
+  ──────────────────────────────────────────────────────────
+  While the consent screen is in Testing mode (the default), Google
+  blocks sign-in for any account that has not been explicitly allowlisted
+  — including your own. You will see an \"Access blocked\" error if you
+  skip this step.
+
+  ${BOLD}${CYAN}https://console.cloud.google.com/auth/audience?project=${PROJECT_ID}${RESET}
+
+   1. Click the ${BOLD}Audience${RESET} tab (or 'Test Users' section).
+   2. Under ${BOLD}Test users${RESET}, click ${BOLD}+ ADD USERS${RESET}.
+   3. Enter your Gmail address and click ${BOLD}Save${RESET}.
+   4. ${YELLOW}Wait 1–2 minutes${RESET} for the change to propagate before
+      running the agent for the first time."
 echo ""
 echo -e "  After the Consent Screen is configured, create your OAuth 2.0 client:"
 echo ""

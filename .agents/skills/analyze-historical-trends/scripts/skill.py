@@ -12,8 +12,18 @@ from __future__ import annotations
 from googleapiclient.errors import HttpError
 
 MONTH_NAMES: list[str] = [
-    "January", "February", "March", "April", "May", "June",
-    "July", "August", "September", "October", "November", "December",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
 ]
 
 
@@ -78,7 +88,7 @@ def fetch_historical_data_impl(
                     .execute()
                 )
                 balances = []
-                for row in (values_result.get("values") or []):
+                for row in values_result.get("values") or []:
                     if row:
                         try:
                             balances.append(

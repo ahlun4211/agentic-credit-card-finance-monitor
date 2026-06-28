@@ -1,273 +1,269 @@
-import os.path
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
-from googleapiclient.discovery import build
+# =============================================================================
+# generate_mock_sheet.py — Agentic Credit Card Finance Monitor
+# Generates full-year credit card statements with anomalies for testing.
+# =============================================================================
 
-# If modifying these scopes, delete the file token.json.
-SCOPES = [
-    'https://www.googleapis.com/auth/spreadsheets',
-    'https://www.googleapis.com/auth/drive.file'
-]
+import argparse
 
-def generate_full_year_data():
-    """Generates 12 months of data with specific anomalies injected, matching production layout."""
-    months = ["January", "February", "March", "April", "May", "June", 
-              "July", "August", "September", "October", "November", "December"]
-    
+# Import production credentials, drive, sheets, and consolidated layout initializer!
+from app.spreadsheet_tools import (
+    FOLDER_NAME,
+    get_or_create_folder,
+    get_or_create_spreadsheet,
+    initialize_spreadsheet_layout,
+)
+from app.tools import (
+    get_credentials,
+    get_drive_service,
+    get_sheets_service,
+)
+
+
+def generate_full_year_data(year: int) -> dict:
+    """Generates 12 months of mock transactions with specific anomalies injected using the specified year."""
+    months = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ]
+
     # Financial Profiles: [Company, Card, Last4, DueDay, [Jan -> Dec Balances]]
     profiles = [
         # 1. DEBT CREEP: Steadily increases from Jan to Aug, then levels off.
-        ("Capital One", "Venture X", "1234", "15", 
-         [200, 300, 400, 500, 650, 800, 950, 1100, 1050, 1000, 950, 900]), 
-        
+        (
+            "Capital One",
+            "Venture X",
+            "1234",
+            "15",
+            [200, 300, 400, 500, 650, 800, 950, 1100, 1050, 1000, 950, 900],
+        ),
         # 2. SPENDING SPIKE: Consistent, but massive spike in June.
-        ("Amex", "Gold", "5678", "18", 
-         [150, 175, 160, 180, 150, 2450, 200, 150, 180, 190, 160, 150]), 
-        
+        (
+            "Amex",
+            "Gold",
+            "5678",
+            "18",
+            [150, 175, 160, 180, 150, 2450, 200, 150, 180, 190, 160, 150],
+        ),
         # 3. MISSING STATEMENT: Misses June, huge catch-up payment in July.
-        ("Citi", "Custom Cash", "9012", "22", 
-         [1200, 1150, 1250, 1300, 1400, None, 2800, 1200, 1300, 1250, 1300, 1200]), 
-        
+        (
+            "Citi",
+            "Custom Cash",
+            "9012",
+            "22",
+            [1200, 1150, 1250, 1300, 1400, None, 2800, 1200, 1300, 1250, 1300, 1200],
+        ),
         # 4. DORMANT CARD: $0 balance all year.
-        ("Wells Fargo", "Active Cash", "3456", "28", 
-         [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), 
-         
+        (
+            "Wells Fargo",
+            "Active Cash",
+            "3456",
+            "28",
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ),
         # 5. CONSISTENT BASELINE: Acts as the control group so not everything is an anomaly.
-        ("Chase", "Freedom", "5555", "10", 
-         [300, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300]) 
+        (
+            "Chase",
+            "Freedom",
+            "5555",
+            "10",
+            [300, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300],
+        ),
     ]
 
     tabs_data = {}
 
     for i, month in enumerate(months):
-        month_num = f"{i+1:02d}"
-        
+        month_num = f"{i + 1:02d}"
+
         # First collect all statements for this month
         month_records = []
         for company, card, last4, day, balances in profiles:
             bal = balances[i]
             if bal is not None:
-                due_date = f"2025-{month_num}-{day}"
+                due_date = f"{year}-{month_num}-{day}"
                 msg_id = f"msg_{company[:3].lower()}_{month_num}"
-                month_records.append({
-                    "due_date": due_date,
-                    "company": company,
-                    "card_name": card,
-                    "last_four": last4,
-                    "balance": bal,
-                    "message_id": msg_id
-                })
-        
+                month_records.append(
+                    {
+                        "due_date": due_date,
+                        "company": company,
+                        "card_name": card,
+                        "last_four": last4,
+                        "balance": bal,
+                        "message_id": msg_id,
+                    }
+                )
+
         # Sort chronologically by Due Date, then Company, Card Name, Last 4
-        month_records.sort(key=lambda r: (r["due_date"], r["company"], r["card_name"], r["last_four"]))
-        
+        month_records.sort(
+            key=lambda r: (r["due_date"], r["company"], r["card_name"], r["last_four"])
+        )
+
         # Build the table rows with production's exact column headers
         tab_rows = [
-            ["Due Date", "Company", "Card Name", "Last 4 Digits", "Balance ($)", "Running Total ($)", "Gmail Message-ID"]
+            [
+                "Due Date",
+                "Company",
+                "Card Name",
+                "Last 4 Digits",
+                "Balance ($)",
+                "Running Total ($)",
+                "Gmail Message-ID",
+            ]
         ]
-        
+
         for idx, record in enumerate(month_records):
             row_num = 2 + idx
             if row_num == 2:
                 running_total_formula = f"=E{row_num}"
             else:
                 running_total_formula = f"=F{row_num - 1}+E{row_num}"
-                
-            tab_rows.append([
-                record["due_date"],
-                record["company"],
-                record["card_name"],
-                record["last_four"],
-                record["balance"],
-                running_total_formula,
-                record["message_id"]
-            ])
-            
+
+            tab_rows.append(
+                [
+                    record["due_date"],
+                    record["company"],
+                    record["card_name"],
+                    record["last_four"],
+                    record["balance"],
+                    running_total_formula,
+                    record["message_id"],
+                ]
+            )
+
         tabs_data[month] = tab_rows
 
-    # Generate Summary Tab using formulas and linking to monthly tabs
-    summary_data = [
-        ["Year/Month", "Total Spend", "Notes"],
-        ["2025 YTD", "=SUM(B3:B14)", ""]
-    ]
-    
-    for month in months:
-        summary_data.append([f"{month} 2025", f"=SUM('{month}'!E2:E)", ""])
+    return tabs_data
 
-    return tabs_data, summary_data
-
-def authenticate():
-    """Handles OAuth2 authentication and creates the token.json file."""
-    creds = None
-    if os.path.exists('token.json'):
-        creds = Credentials.from_authorized_user_file('token.json', SCOPES)
-    if not creds or not creds.valid:
-        if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
-        else:
-            flow = InstalledAppFlow.from_client_secrets_file('credentials.json', SCOPES)
-            creds = flow.run_local_server(port=0)
-        with open('token.json', 'w') as token:
-            token.write(creds.to_json())
-    return creds
 
 def create_mock_environment():
-    """Creates the Drive folder and Sheets, populating them with anomaly data."""
-    print("Starting Mock Environment Setup...")
-    creds = authenticate()
-    drive_service = build('drive', 'v3', credentials=creds)
-    sheets_service = build('sheets', 'v4', credentials=creds)
+    """Creates/re-layouts the spreadsheet and drives folder, and populates with full year of mock data."""
+    # 1. Parse CLI arguments
+    parser = argparse.ArgumentParser(
+        description="Generate full year Credit Card Finance Monitor mock data."
+    )
+    parser.add_argument(
+        "--year",
+        type=int,
+        help="Specify the year of mock data to generate.",
+    )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Bypass interactive prompts and populate/overwrite immediately.",
+    )
 
-    # 1. Create or Find the Drive Folder
-    folder_name = "Agentic Credit Card Finance Monitor"
-    query = f"name='{folder_name}' and mimeType='application/vnd.google-apps.folder' and trashed=false"
-    results = drive_service.files().list(q=query, spaces='drive', fields='files(id, name)').execute()
-    items = results.get('files', [])
+    args = parser.parse_args()
 
-    if not items:
-        print(f"Creating folder: '{folder_name}'...")
-        folder_metadata = {
-            'name': folder_name,
-            'mimeType': 'application/vnd.google-apps.folder'
-        }
-        folder = drive_service.files().create(body=folder_metadata, fields='id').execute()
-        folder_id = folder.get('id')
+    # 2. Get year interactively if not provided
+    year = args.year
+
+    if year is None:
+        try:
+            user_input = input(
+                "Enter the year to generate mock data for [default 2025]: "
+            ).strip()
+            if user_input:
+                year = int(user_input)
+            else:
+                year = 2025
+        except (ValueError, KeyboardInterrupt, EOFError):
+            print("\nInvalid input or cancelled. Using default year 2025.")
+            year = 2025
+
+    print(f"Target year: {year}")
+
+    # 3. Authenticate and obtain Google services
+    print("Authenticating with Google Cloud...")
+    get_credentials()
+    drive_service = get_drive_service()
+    sheets_service = get_sheets_service()
+
+    # 4. Find or create Drive Folder
+    folder_id = get_or_create_folder(drive_service, FOLDER_NAME)
+
+    # 5. Check if the spreadsheet already exists (WITHOUT "Mock" prefix!)
+    sheet_name = f"Monthly_Finances_{year}"
+    query = (
+        f"name='{sheet_name}' "
+        f"and mimeType='application/vnd.google-apps.spreadsheet' "
+        f"and '{folder_id}' in parents "
+        f"and trashed=false"
+    )
+
+    results = (
+        drive_service.files()
+        .list(
+            q=query,
+            spaces="drive",
+            fields="files(id, name)",
+            pageSize=1,
+        )
+        .execute()
+    )
+    files = results.get("files", [])
+
+    if files:
+        ss_id = files[0]["id"]
+        print(f"[SHEETS] Found existing spreadsheet '{sheet_name}' → {ss_id}")
+        print(f"[DEBUG-HELP] URL: https://docs.google.com/spreadsheets/d/{ss_id}")
+
+        # Prompt if we are in interactive mode or if --overwrite is NOT set
+        if not args.overwrite:
+            try:
+                response = (
+                    input(
+                        f"Spreadsheet '{sheet_name}' already exists. Do you want to populate the sheet with mock data on top of the existing one? (y/n): "
+                    )
+                    .strip()
+                    .lower()
+                )
+                if response not in ("y", "yes"):
+                    print("Aborted. Spreadsheet was not populated with mock data.")
+                    return
+            except (KeyboardInterrupt, EOFError):
+                print("\nCancelled. Spreadsheet was not populated.")
+                return
+
+        # Enforce/reconcile layout template structure
+        initialize_spreadsheet_layout(sheets_service, ss_id, year)
     else:
-        folder_id = items[0]['id']
-        print(f"Found existing folder: '{folder_name}' (ID: {folder_id})")
+        # Create a new spreadsheet and initialize its full layout
+        ss_id = get_or_create_spreadsheet(
+            drive_service, sheets_service, sheet_name, folder_id
+        )
 
-    # 2. Create the Spreadsheet inside the folder
-    sheet_name = "Mock_Monthly_Finances_2025"
-    print(f"Creating spreadsheet: '{sheet_name}'...")
-    file_metadata = {
-        'name': sheet_name,
-        'mimeType': 'application/vnd.google-apps.spreadsheet',
-        'parents': [folder_id]
-    }
-    sheet_file = drive_service.files().create(body=file_metadata, fields='id').execute()
-    spreadsheet_id = sheet_file.get('id')
-    print(f"Spreadsheet created! URL: https://docs.google.com/spreadsheets/d/{spreadsheet_id}")
+    # 6. Generate Mock Data
+    print("Generating anomalous full-year mock data...")
+    tabs_data = generate_full_year_data(year)
 
-    # 3. Generate Data & Setup Tabs
-    tabs_data, summary_data = generate_full_year_data()
-    print("Configuring tabs for 12 months...")
-    
-    requests = [{'addSheet': {'properties': {'title': 'Summary'}}}]
-    for month in tabs_data.keys():
-        requests.append({'addSheet': {'properties': {'title': month}}})
-    requests.append({'addSheet': {'properties': {'title': 'Insights_Log'}}})
-    requests.append({'deleteSheet': {'sheetId': 0}}) # Delete default "Sheet1"
-
-    response = sheets_service.spreadsheets().batchUpdate(
-        spreadsheetId=spreadsheet_id,
-        body={'requests': requests}
-    ).execute()
-
-    # Map sheet titles to sheetIds from the batchUpdate response
-    replies = response.get('replies', [])
-    sheet_ids = {}
-    sheet_ids['Summary'] = replies[0]['addSheet']['properties']['sheetId']
-    for idx, month in enumerate(tabs_data.keys()):
-        sheet_ids[month] = replies[1 + idx]['addSheet']['properties']['sheetId']
-    sheet_ids['Insights_Log'] = replies[13]['addSheet']['properties']['sheetId']
-
-    # 4. Inject Mock Data into the Tabs
-    print("Injecting anomalous full-year mock data...")
-    data_payloads = [
-        {'range': 'Summary!A1', 'values': summary_data},
-        {'range': 'Insights_Log!A1', 'values': [["Timestamp", "Time Period Compared", "Category", "Observation", "Severity"]]}
-    ]
-    
+    # 7. Inject Mock Data into the Monthly Tabs
+    data_payloads = []
     for month, tab_rows in tabs_data.items():
-        data_payloads.append({'range': f'{month}!A1', 'values': tab_rows})
-    
-    body = {
-        'valueInputOption': 'USER_ENTERED',
-        'data': data_payloads
-    }
-    
+        data_payloads.append({"range": f"'{month}'!A1", "values": tab_rows})
+
+    body = {"valueInputOption": "USER_ENTERED", "data": data_payloads}
+
+    print("Writing transaction data into Google Sheets...")
     sheets_service.spreadsheets().values().batchUpdate(
-        spreadsheetId=spreadsheet_id,
-        body=body
+        spreadsheetId=ss_id, body=body
     ).execute()
 
-    # 5. Apply Premium Formatting to All Sheets
-    format_requests = []
-    
-    def add_sheet_formatting_requests(sheet_id, title, frozen_rows, frozen_cols, num_cols):
-        # A. Freeze rows/cols
-        format_requests.append({
-            "updateSheetProperties": {
-                "properties": {
-                    "sheetId": sheet_id,
-                    "gridProperties": {
-                        "frozenRowCount": frozen_rows,
-                        "frozenColumnCount": frozen_cols,
-                    },
-                },
-                "fields": "gridProperties.frozenRowCount,gridProperties.frozenColumnCount",
-            }
-        })
-        # B. Bold header & dark blue background
-        format_requests.append({
-            "repeatCell": {
-                "range": {
-                    "sheetId": sheet_id,
-                    "startRowIndex": 0,
-                    "endRowIndex": 1,
-                },
-                "cell": {
-                    "userEnteredFormat": {
-                        "textFormat": {
-                            "bold": True,
-                            "foregroundColor": {"red": 1.0, "green": 1.0, "blue": 1.0},
-                        },
-                        "backgroundColor": {"red": 0.18, "green": 0.24, "blue": 0.35},
-                        "horizontalAlignment": "CENTER",
-                    }
-                },
-                "fields": "userEnteredFormat(textFormat,backgroundColor,horizontalAlignment)",
-            }
-        })
-        # C. Alternating row banding
-        format_requests.append({
-            "addBanding": {
-                "bandedRange": {
-                    "range": {
-                        "sheetId": sheet_id,
-                        "startRowIndex": 1,
-                        "endRowIndex": 1000,
-                        "startColumnIndex": 0,
-                        "endColumnIndex": num_cols,
-                    },
-                    "rowProperties": {
-                        "firstBandColorStyle": {
-                            "rgbColor": {"red": 0.95, "green": 0.95, "blue": 1.0}
-                        },
-                        "secondBandColorStyle": {
-                            "rgbColor": {"red": 1.0, "green": 1.0, "blue": 1.0}
-                        },
-                    },
-                }
-            }
-        })
+    print(f"\n✅ Mock Environment Setup Complete for '{sheet_name}'!")
+    print(
+        "All monthly sheets, Summary formulas, and Insights logs have been successfully formatted and populated."
+    )
+    print(f"Spreadsheet URL: https://docs.google.com/spreadsheets/d/{ss_id}")
 
-    # Apply formatting requests to all sheets
-    add_sheet_formatting_requests(sheet_ids['Summary'], 'Summary', 1, 1, 3)
-    add_sheet_formatting_requests(sheet_ids['Insights_Log'], 'Insights_Log', 1, 3, 5)
-    for month in tabs_data.keys():
-        add_sheet_formatting_requests(sheet_ids[month], month, 1, 4, 7)
-        
-    print("Applying bolding, freezing, and alternating row banding to all sheets...")
-    sheets_service.spreadsheets().batchUpdate(
-        spreadsheetId=spreadsheet_id,
-        body={'requests': format_requests}
-    ).execute()
 
-    print("\n✅ Mock Environment Setup Complete!")
-    print("A full 12-month spreadsheet has been generated with hidden anomalies.")
-    print("The Kaggle Grader can now run the main agent to analyze this live sheet.")
-
-if __name__ == '__main__':
+if __name__ == "__main__":
     create_mock_environment()
