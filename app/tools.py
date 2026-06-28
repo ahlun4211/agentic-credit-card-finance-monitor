@@ -475,6 +475,7 @@ def get_or_create_spreadsheet(
         if files:
             ss_id = files[0]["id"]
             print(f"[SHEETS] Found existing spreadsheet '{spreadsheet_name}' → {ss_id}")
+            print(f"[DEBUG-HELP] Active Spreadsheet Name: '{spreadsheet_name}', URL: https://docs.google.com/spreadsheets/d/{ss_id}")
             return ss_id
     except HttpError as exc:
         print(f"[SHEETS] Spreadsheet search failed: {exc}")
@@ -489,6 +490,7 @@ def get_or_create_spreadsheet(
         )
         ss_id = spreadsheet["spreadsheetId"]
         print(f"[SHEETS] Created spreadsheet '{spreadsheet_name}' → {ss_id}")
+        print(f"[DEBUG-HELP] Active Spreadsheet Name: '{spreadsheet_name}', URL: https://docs.google.com/spreadsheets/d/{ss_id}")
 
         drive_service.files().update(
             fileId=ss_id,
@@ -764,7 +766,7 @@ def get_existing_message_ids(
         )
         return {
             row[0]
-            for row in result.get("values", [])
+            for row in (result.get("values") or [])
             if row and row[0]
         }
     except HttpError as exc:
@@ -801,7 +803,7 @@ def append_row_to_sheet(
             .execute()
         )
         # Row index of the new row (1-based, row 1 = header).
-        new_row_number = 2 + len(existing.get("values", []))
+        new_row_number = 2 + len(existing.get("values") or [])
 
         if new_row_number == 2:
             # First data row: running total equals the balance in the same row.
@@ -888,7 +890,7 @@ def sort_tab_by_due_date(
             )
             .execute()
         )
-        num_rows = len(result.get("values", []))
+        num_rows = len(result.get("values") or [])
         if num_rows > 0:
             formulas = []
             for i in range(2, 2 + num_rows):
@@ -1309,7 +1311,7 @@ def get_spreadsheet_summary() -> dict:
             range=f"'{current_month}'!A2:E",
         ).execute()
 
-        rows = result.get("values", [])
+        rows = result.get("values") or []
         row_count = len(rows)
 
         total_balance = 0.0

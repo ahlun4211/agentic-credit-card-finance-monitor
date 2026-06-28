@@ -78,7 +78,7 @@ def fetch_historical_data_impl(
                     .execute()
                 )
                 balances = []
-                for row in values_result.get("values", []):
+                for row in (values_result.get("values") or []):
                     if row:
                         try:
                             balances.append(

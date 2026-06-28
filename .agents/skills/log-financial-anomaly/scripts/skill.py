@@ -40,7 +40,7 @@ def _get_existing_insights(
         )
         return {
             (row[0].strip(), row[1].strip())
-            for row in result.get("values", [])
+            for row in (result.get("values") or [])
             if len(row) >= 2 and row[0] and row[1]
         }
     except HttpError as exc:
