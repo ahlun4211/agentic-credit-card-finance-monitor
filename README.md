@@ -150,5 +150,5 @@ This project includes a mock-driven offline evaluation suite to verify tool call
 
 ```bash
 # Run tests offline to ensure no live API mutations occur during evaluation
-GEMINI_API_KEY="" GOOGLE_APPLICATION_CREDENTIALS="" pytest test_finance_monitor.py -v
+GEMINI_API_KEY="" GOOGLE_APPLICATION_CREDENTIALS="" pytest tests/unit/test_finance_monitor.py -v
 ```
