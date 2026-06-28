@@ -35,3 +35,6 @@ token.json
 # CLI runner artifacts
 .google-agents-cli/
 
+# ADK runtime state
+*.db
+.adk/
