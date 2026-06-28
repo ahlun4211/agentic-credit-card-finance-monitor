@@ -152,3 +152,60 @@ This project includes a mock-driven offline evaluation suite to verify tool call
 # Run tests offline to ensure no live API mutations occur during evaluation
 GEMINI_API_KEY="" GOOGLE_APPLICATION_CREDENTIALS="" pytest tests/unit/test_finance_monitor.py -v
 ```
+
+## ☁️ Google Cloud Platform (GCP) Production Deployment
+
+While this agent is fully operational locally via `agents-cli playground`, it is architected to transition seamlessly to a production Google Cloud environment. 
+
+The recommended architecture runs the agent serverless using **Cloud Run Jobs** triggered on a cron schedule by **Cloud Scheduler**.
+
+### 1. Architecture & Coexistence
+
+* **Zero-Code Coexistence**: Setting up the cloud deployment will not break your local `agents-cli playground` or offline test suites. In our production Dockerfile, the working directory is set to `/code`. By mounting `credentials.json` and `token.json` as secrets at `/code/credentials.json` and `/code/token.json` at runtime, the relative paths match the local layout perfectly.
+* **Vertex AI with ADC (No API Key Required)**: On GCP, the agent is configured to run without a `GEMINI_API_KEY`. When the key is absent, the centralization layer (`app/config.py`) automatically routes all LLM calls to **Vertex AI** via **Application Default Credentials (ADC)**, utilizing the Cloud Run container's Service Account identity with the **Vertex AI User** (`roles/aiplatform.user`) role.
+
+```mermaid
+graph TD
+    A[Cloud Scheduler] -->|1. Triggers Job via POST| B[Cloud Run Job]
+    B -->|2. Reads Mounted Secret Files| C[(Secret Manager)]
+    B -->|3. Routes LLM Queries via ADC| D[Vertex AI API]
+    B -->|4. Fetches Unread Statements| E[Gmail API / Gmail MCP]
+    B -->|5. Catalogs & Analyzes| F[Google Sheets API]
+    C -->|credentials.json & token.json| B
+```
+
+---
+
+### 2. Automated One-Command Deployment
+
+To minimize effort and human error, we have packaged the entire deployment workflow into a robust, interactive shell script: **[`scripts/deploy_gcp.sh`](file:///Users/ahlun4211/agy2-projects/5-day-vibe-coding/capstone/scripts/deploy_gcp.sh)**.
+
+This deployment script automates:
+1. **API Provisioning**: Automatically enables Artifact Registry, Cloud Build, Secret Manager, Cloud Run, Cloud Scheduler, and Vertex AI APIs.
+2. **Secrets Uploading**: Safely creates/updates Google Secret Manager secrets `agent-credentials` and `agent-token` using your local `credentials.json` and `token.json` files.
+3. **IAM Policy Configuration**: Creates the runtime service account `finance-agent-sa` and grants minimal-privilege bindings (`roles/secretmanager.secretAccessor`, `roles/aiplatform.user`, and `roles/run.invoker`).
+4. **Container Compilation**: Creates a Docker Artifact Registry repository, runs Cloud Build to containerize the agent, and uploads it securely.
+5. **Serverless Cloud Run Job**: Automatically provisions or updates the serverless Cloud Run Job `finance-monitor-job` to run on the latest image, mounting our secrets at `/code/credentials.json` and `/code/token.json`.
+6. **Cloud Scheduler Automation**: Registers or updates a cron scheduler job `daily-finance-scan` on schedule `0 8 * * *` (every day at 8:00 AM) to automatically run our container.
+
+#### To deploy the entire architecture:
+
+Make sure you have run the agent locally once to produce `token.json` via user consent, then execute:
+
+```bash
+chmod +x scripts/deploy_gcp.sh
+./scripts/deploy_gcp.sh
+```
+
+---
+
+### 3. Execution & Monitoring
+
+* **Manual Job Trigger**: To manually wake up the deployed serverless agent and execute a scan right now:
+  ```bash
+  gcloud run jobs execute finance-monitor-job --region=us-central1
+  ```
+* **Real-time Logs**: Stream execution traces and LLM-driven analytical insights via Cloud Logging:
+  ```bash
+  gcloud logging read "resource.type=cloud_run_job AND resource.labels.job_name=finance-monitor-job" --limit=30
+  ```

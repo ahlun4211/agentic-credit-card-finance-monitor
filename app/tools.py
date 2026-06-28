@@ -228,6 +228,11 @@ async def process_new_statements() -> dict:
         except Exception as exc:
             print(f"[GMAIL] Error processing email '{subject}': {exc}")
 
+        # Introduce a small rate-limiting sleep between emails to prevent Google Sheets 429 quota limits
+        import time
+
+        time.sleep(1.5)
+
     # Mark every fetched email as read so it won't be picked up on the next run.
     if processed_internal_ids:
         mark_result = mark_emails_read(processed_internal_ids)
