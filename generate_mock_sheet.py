@@ -235,7 +235,6 @@ def create_mock_environment():
         format_requests.append({
             "addBanding": {
                 "bandedRange": {
-                    "sheetId": sheet_id,
                     "range": {
                         "sheetId": sheet_id,
                         "startRowIndex": 1,
