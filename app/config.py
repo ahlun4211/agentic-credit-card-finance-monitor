@@ -39,8 +39,8 @@ SCOPES = [
     "https://www.googleapis.com/auth/drive.file",
 ]
 
-CREDENTIALS_FILE = "credentials.json"
-TOKEN_FILE = "token.json"
+CREDENTIALS_FILE = os.environ.get("CREDENTIALS_FILE", "credentials.json")
+TOKEN_FILE = os.environ.get("TOKEN_FILE", "token.json")
 GEMINI_MODEL = "gemini-2.5-flash"
 
 GMAIL_QUERY = "label:Project-Statements is:unread"

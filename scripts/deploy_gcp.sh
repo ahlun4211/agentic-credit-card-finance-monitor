@@ -126,6 +126,8 @@ else
       --description="Runtime identity for the CC Finance Monitor Job" \
       --display-name="Finance Agent Service Account" \
       --project="${PROJECT_ID}" --quiet >/dev/null
+  echo -e "  Waiting 10 seconds for service account IAM propagation..."
+  sleep 10
 fi
 
 echo -e "  Granting Secret Manager accessor permissions to Service Account..."
@@ -184,8 +186,8 @@ if gcloud run jobs describe finance-monitor-job --region=us-central1 --project="
       --image "${IMAGE_URI}" \
       --region us-central1 \
       --service-account="${SA_EMAIL}" \
-      --set-secrets="/code/credentials.json=agent-credentials:latest" \
-      --set-secrets="/code/token.json=agent-token:latest" \
+      --set-secrets="/secrets/credentials/credentials.json=agent-credentials:latest,/secrets/token/token.json=agent-token:latest" \
+      --set-env-vars="CREDENTIALS_FILE=/secrets/credentials/credentials.json,TOKEN_FILE=/secrets/token/token.json" \
       --command="uv" \
       --args="run","python","-m","app.agent" \
       --project="${PROJECT_ID}" --quiet >/dev/null
@@ -195,8 +197,8 @@ else
       --image "${IMAGE_URI}" \
       --region us-central1 \
       --service-account="${SA_EMAIL}" \
-      --set-secrets="/code/credentials.json=agent-credentials:latest" \
-      --set-secrets="/code/token.json=agent-token:latest" \
+      --set-secrets="/secrets/credentials/credentials.json=agent-credentials:latest,/secrets/token/token.json=agent-token:latest" \
+      --set-env-vars="CREDENTIALS_FILE=/secrets/credentials/credentials.json,TOKEN_FILE=/secrets/token/token.json" \
       --command="uv" \
       --args="run","python","-m","app.agent" \
       --project="${PROJECT_ID}" --quiet >/dev/null
