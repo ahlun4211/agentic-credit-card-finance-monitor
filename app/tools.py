@@ -1210,13 +1210,19 @@ def analyze_financial_data(
             print(f"[ANALYTICS] Gemini API error: {exc}")
             return {"status": "error", "message": f"Gemini API error: {exc}"}
 
+        candidate = response.candidates[0] if response.candidates else None
+        if not candidate or not candidate.content or not candidate.content.parts:
+            print("[ANALYTICS] Gemini returned an empty response or was blocked.")
+            break
+
+        parts = candidate.content.parts
         contents.append(
-            genai_types.Content(role="model", parts=response.candidates[0].content.parts)
+            genai_types.Content(role="model", parts=parts)
         )
 
         function_calls = [
             part.function_call
-            for part in response.candidates[0].content.parts
+            for part in parts
             if hasattr(part, "function_call") and part.function_call
         ]
 
