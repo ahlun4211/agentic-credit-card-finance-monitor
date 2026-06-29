@@ -85,7 +85,7 @@ def log_insight_to_sheet_impl(
             spreadsheetId=spreadsheet_id,
             range=f"'{tab_name}'!A2",
             valueInputOption="USER_ENTERED",
-            insertDataOption="INSERT_ROWS",
+            insertDataOption="OVERWRITE",
             body={"values": [row]},
         ).execute()
         print(f"[INSIGHTS] Logged [{severity}] {category}: {observation[:60]}")

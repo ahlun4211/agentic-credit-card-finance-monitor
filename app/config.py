@@ -39,8 +39,60 @@ SCOPES = [
     "https://www.googleapis.com/auth/drive.file",
 ]
 
-CREDENTIALS_FILE = os.environ.get("CREDENTIALS_FILE", "credentials.json")
-TOKEN_FILE = os.environ.get("TOKEN_FILE", "token.json")
+import base64
+import json
+
+# Define initial file paths (default to local files)
+credentials_path = os.environ.get("CREDENTIALS_FILE", "credentials.json")
+token_path = os.environ.get("TOKEN_FILE", "token.json")
+
+# Support dynamic credential/token injection from environment variables (Option B)
+credentials_content = os.environ.get("CREDENTIALS_CONTENT")
+if credentials_content:
+    try:
+        # Try base64 decoding first
+        decoded = base64.b64decode(credentials_content).decode("utf-8")
+        # Validate that it is valid JSON
+        json.loads(decoded)
+        credentials_json = decoded
+    except Exception:
+        # Fall back to raw string
+        credentials_json = credentials_content
+    
+    tmp_creds = Path("/tmp/credentials.json")
+    try:
+        tmp_creds.parent.mkdir(parents=True, exist_ok=True)
+        tmp_creds.write_text(credentials_json, encoding="utf-8")
+        credentials_path = str(tmp_creds)
+        os.environ["CREDENTIALS_FILE"] = credentials_path
+        print(f"[CONFIG] Dynamic credentials successfully written to {credentials_path}")
+    except Exception as e:
+        print(f"[CONFIG] Warning: Could not write dynamic credentials: {e}")
+
+token_content = os.environ.get("TOKEN_CONTENT")
+if token_content:
+    try:
+        # Try base64 decoding first
+        decoded = base64.b64decode(token_content).decode("utf-8")
+        # Validate that it is valid JSON
+        json.loads(decoded)
+        token_json = decoded
+    except Exception:
+        # Fall back to raw string
+        token_json = token_content
+    
+    tmp_token = Path("/tmp/token.json")
+    try:
+        tmp_token.parent.mkdir(parents=True, exist_ok=True)
+        tmp_token.write_text(token_json, encoding="utf-8")
+        token_path = str(tmp_token)
+        os.environ["TOKEN_FILE"] = token_path
+        print(f"[CONFIG] Dynamic token successfully written to {token_path}")
+    except Exception as e:
+        print(f"[CONFIG] Warning: Could not write dynamic token: {e}")
+
+CREDENTIALS_FILE = credentials_path
+TOKEN_FILE = token_path
 GEMINI_MODEL = "gemini-2.5-flash"
 
 GMAIL_QUERY = "label:Project-Statements is:unread"
@@ -81,7 +133,7 @@ INSIGHTS_HEADER = [
     "Severity",
 ]
 
-SKILLS_BASE_DIR = Path(__file__).parent.parent / ".agents" / "skills"
+SKILLS_BASE_DIR = Path(__file__).parent / "skills"
 
 
 # ==========================================

@@ -486,7 +486,7 @@ class TestAppendRowToSheet:
 
         call_kwargs = sheets.spreadsheets().values().append.call_args
         assert call_kwargs.kwargs["range"] == "'July'!A2"
-        assert call_kwargs.kwargs["insertDataOption"] == "INSERT_ROWS"
+        assert call_kwargs.kwargs["insertDataOption"] == "OVERWRITE"
 
     def test_http_error_does_not_raise(self):
         sheets = MagicMock()

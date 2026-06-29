@@ -574,7 +574,7 @@ def append_row_to_sheet(
             spreadsheetId=spreadsheet_id,
             range=f"'{tab_name}'!A2",
             valueInputOption="USER_ENTERED",
-            insertDataOption="INSERT_ROWS",
+            insertDataOption="OVERWRITE",
             body={"values": [row]},
         ).execute()
         print(

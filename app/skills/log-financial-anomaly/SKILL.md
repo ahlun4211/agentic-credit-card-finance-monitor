@@ -29,7 +29,7 @@ present, preventing duplicate anomaly entries across successive agent runs.
 ## Behaviour Notes
 - Dedup is whitespace-insensitive (`.strip()` applied to both sides).
 - If the dedup read itself fails (HTTP error), the function fails-open
-  and proceeds with the append — a duplicate is preferable to a lost insight.
+- and proceeds with the append — a duplicate is preferable to a lost insight.
 - Severity should be one of: `"High"`, `"Medium"`, `"Low"`.
 
 ## Helper
