@@ -24,6 +24,7 @@ htmlcov/
 credentials.json
 token.json
 *.json.bak
+deployment_metadata.json
 
 # Environment variables
 .env
