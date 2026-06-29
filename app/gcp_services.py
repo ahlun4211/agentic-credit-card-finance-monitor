@@ -82,7 +82,7 @@ def get_credentials() -> Credentials:
             print("[AUTH] Token saved to", config.TOKEN_FILE)
         except (OSError, PermissionError) as err:
             print(f"[AUTH] Warning: Could not write refreshed token to {config.TOKEN_FILE} ({err}). "
-                  "This is expected and fully supported in read-only runtimes like GCP Cloud Run. "
+                  "This is expected and fully supported in read-only container runtimes (like Vertex AI Agent Runtime). "
                   "The agent will continue running using the refreshed in-memory credentials.")
 
     _creds = creds

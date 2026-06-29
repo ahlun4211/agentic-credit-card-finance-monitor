@@ -13,7 +13,7 @@ No need to read everything at once! This repository is organized into distinct, 
 | **[🎯 Project Architecture & Value](#-project-architecture--strategic-value)** | Design & Key Features | Core concept, issues solved, Gmail MCP (with API backup), Antigravity skills, security, and deployability. |
 | **[🚀 Part 1: Getting Started (Local Setup)](#-part-1-getting-started-local-setup)** | Local Environment Setup | Step-by-step setup for GCP APIs, OAuth desktop credentials, and running the local playground. |
 | **[🧪 Part 2: Testing, Simulation & E2E Validation](#-part-2-testing-simulation--e2e-validation)** | Testing & Quality Assurance | Seeding mock data, running unit tests, and executing the full end-to-end integration suite. |
-| **[☁️ Part 3: Production Deployment](#-part-3-production-deployment)** | Production Infrastructure | Securely deploying to either Target A (Vertex AI Reasoning Engine via `agents-cli`) or Target B (Serverless Cloud Run Job via `deploy_gcp.sh`). |
+| **[☁️ Part 3: Production Deployment (Agent Runtime)](#-part-3-production-deployment-agent-runtime)** | Production Infrastructure | Deploying securely to Google Cloud's Agent Runtime (Vertex AI Reasoning Engine) using Secret Manager. |
 | **[🔮 Future Roadmap & Extensions](#-future-roadmap--extensions-what-wasnt-implemented)** | Future Scope | Details on Plaid integration, multi-user database storage, transaction line-item analytics, direct statement uploads, and bank balance checking. |
 
 ---
@@ -176,13 +176,9 @@ This test performs a complete live system simulation in seconds:
 
 ---
 
-## ☁️ Part 3: Production Deployment
+## ☁️ Part 3: Production Deployment (Agent Runtime)
 
-The agent is fully engineered for dual deployment models depending on your target operational workflow.
-
-### Target A: Agent Runtime (Vertex AI Reasoning Engine)
-
-The primary managed deployment model runs on the **Agent Platform** within Google Cloud's **Agent Runtime (Vertex AI Reasoning Engine)** using the standard `agents-cli` deployment workflow.
+The agent is fully engineered to run on the managed **Agent Platform** within Google Cloud's **Agent Runtime (Vertex AI Reasoning Engine)** using the standard `agents-cli` deployment workflow.
 
 ### Production Architecture
 * **Zero-File Code Packages (Option B)**: To avoid baking private OAuth credentials inside the static deployed code bundle (Option A), this deployment implements a secure **Option B** design. Raw credentials (`credentials.json` and `token.json`) are stored securely in Secret Manager. During deployment, they are passed as environment variables and mapped to `CREDENTIALS_CONTENT` and `TOKEN_CONTENT`. The agent's configuration layer dynamically loads, base64-decodes, and registers them directly in the writeable `/tmp/` directory at startup.
@@ -226,39 +222,6 @@ agents-cli deploy \
 * **Real-time Logs**: Stream execution traces and LLM-driven analytical insights via Cloud Logging:
   ```bash
   gcloud logging read "resource.type=aiplatform.googleapis.com/ReasoningEngine" --limit=100
-  ```
-
----
-
-### Target B: Serverless Cloud Run Job (Alternative)
-
-For fully automated, cron-scheduled executions without active client queries, the agent can be deployed as a containerized **GCP Cloud Run Job** scheduled via **Cloud Scheduler**.
-
-This entire process is automated using the interactive deployment script located at `scripts/deploy_gcp.sh`.
-
-#### 1. Initial Deployment & Configuration
-To package the app, provision resources, configure Google Secret Manager, build the Docker container using Cloud Build, and schedule daily scans:
-```bash
-chmod +x scripts/deploy_gcp.sh
-./scripts/deploy_gcp.sh
-```
-*This script will safely prompt for your `PROJECT_ID`, configure service accounts with least-privilege roles, store your local `credentials.json` and `token.json` in Secret Manager, mount those secrets into a writeable `/secrets/` directory, and register a daily cron execution at 8:00 AM (`0 8 * * *`).*
-
-#### 2. Idempotent Updates & Redeployments
-When you make changes to the source code or local settings, you do not need to manually configure GCP resources again. Simply run the same script:
-```bash
-./scripts/deploy_gcp.sh
-```
-The script is fully idempotent: it detects existing configurations, uploads a new secret version to Secret Manager (if needed), rebuilds the Docker container via Cloud Build, and updates the Cloud Run Job using the `:latest` tag.
-
-#### 3. Execution & Monitoring
-* **Trigger Job Manually:** To immediately trigger a scan run:
-  ```bash
-  gcloud run jobs execute finance-monitor-job --region=us-central1
-  ```
-* **Real-time Logs:** Monitor the Cloud Run Job execution steps and LLM-driven logs in real-time:
-  ```bash
-  gcloud logging read "resource.type=cloud_run_job AND resource.labels.job_name=finance-monitor-job" --limit=50
   ```
 
 ---
