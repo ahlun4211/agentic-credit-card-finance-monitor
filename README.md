@@ -197,18 +197,28 @@ graph TD
 ---
 
 ### Deployment Workflow
-Ensure you have run the agent locally once to authorize your credentials and produce `token.json`, then run:
 
+#### 1. One-Time Project Preparation
+Before deploying to Agent Runtime for the first time, you must enable the Secret Manager API, create the target secret containers (`agent-credentials` and `agent-token`), and grant Secret Access permissions to the managed Vertex AI service account.
+
+We provide an automated setup script to configure this in seconds:
+```bash
+chmod +x scripts/setup_deploy.sh
+./scripts/setup_deploy.sh
+```
+*This script automatically resolves your active GCP project ID and project number, registers Secret Manager, uploads your local `credentials.json` and `token.json` files as secret entries, and grants the platform Vertex AI Service Agent (`service-PROJECT_NUMBER@gcp-sa-aiplatform-re.iam.gserviceaccount.com`) the required Secret Manager accessor role.*
+
+#### 2. Deploying the Agent
+Once the GCP project has been prepared, deploy the agent to Google Cloud's Agent Runtime:
 ```bash
 agents-cli deploy \
   --deployment-target agent_runtime \
   --secrets "CREDENTIALS_CONTENT=agent-credentials,TOKEN_CONTENT=agent-token" \
   --project=YOUR_PROJECT_ID \
-  --region=YOUR_REGION \
+  --region=us-central1 \
   --no-confirm-project
 ```
-
-*Note: This command generates a base64-encoded source package of your local files, registers it as a Vertex AI Reasoning Engine, and configures the Secret Manager environment-variable mappings automatically.*
+*Note: This command packages your local source files, registers the agent as a Vertex AI Reasoning Engine, and configures the Secret Manager dynamic credential/token injection mappings automatically.*
 
 ---
 
